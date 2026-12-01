@@ -1,0 +1,1112 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Unsubscribe,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  createEmptyUserProfile,
+  DEFAULT_ACCESSIBILITY,
+} from '../data/initialData';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  AccessibilitySettings,
+  ActivityLevel,
+  EmergencyContact,
+  FacilityCategory,
+  HospitalFacility,
+  Medication,
+  MedicationFrequency,
+  MedicationLog,
+  MedicationLogStatus,
+  PersonalizedAiGuidance,
+  UserProfile,
+} from '../types/care';
+import {
+  buildDoseLogId,
+  getLocalDateKey,
+} from '../utils/medicationSchedule';
+
+const VALID_FREQUENCIES: MedicationFrequency[] = [
+  'Once Daily',
+  'Twice Daily',
+  'Multiple Times Daily',
+  'Specific Days',
+];
+const VALID_AVATARS: EmergencyContact['avatarVariant'][] = [
+  'daughter',
+  'son',
+  'doctor',
+  'caregiver',
+];
+const VALID_CATEGORIES: FacilityCategory[] = [
+  'Hospital',
+  'Clinic',
+  'Emergency Room',
+  'Urgent Care',
+  'Pharmacy',
+];
+const VALID_ACTIVITY_LEVELS: ActivityLevel[] = ['Low', 'Light', 'Moderate'];
+const VALID_TEXT_SCALES: AccessibilitySettings['textScale'][] = [
+  'standard',
+  'large',
+  'xlarge',
+];
+
+function sanitizeString(value: unknown, maxLength: number, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.trim().slice(0, maxLength);
+}
+
+function sanitizeRequiredString(
+  value: unknown,
+  maxLength: number,
+  fallback: string
+): string {
+  const cleaned = sanitizeString(value, maxLength, '');
+  return cleaned.length > 0 ? cleaned : fallback.slice(0, maxLength);
+}
+
+function sanitizeTime24h(value: unknown): string {
+  if (typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    return value;
+  }
+  return '09:00';
+}
+
+function sanitizeTimesArray(times: unknown): string[] {
+  if (!Array.isArray(times)) return ['09:00'];
+  const cleaned = Array.from(
+    new Set(
+      times
+        .map((t) => sanitizeTime24h(t))
+        .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t))
+    )
+  ).slice(0, 8);
+  return cleaned.length > 0 ? cleaned.sort() : ['09:00'];
+}
+
+function sanitizeSpecificDays(days: unknown): string[] {
+  if (!Array.isArray(days)) return [];
+  return days
+    .map((d) => sanitizeString(d, 10))
+    .filter((d) => d.length >= 2)
+    .slice(0, 7);
+}
+
+export function clearLegacyBrowserCareStorage(): void {
+  if (typeof window === 'undefined') return;
+  const legacyKeys = [
+    'kindred_medications',
+    'kindred_contacts',
+    'kindred_hospitals',
+    'kindred_medical_profile',
+    'kindred_completed_exercises',
+    'kindred_accessibility',
+    'kindred_emergency_number',
+  ];
+  for (const k of legacyKeys) {
+    try {
+      window.localStorage.removeItem(k);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function sanitizeAccessibility(
+  acc: Partial<AccessibilitySettings> | undefined
+): AccessibilitySettings {
+  return {
+    highContrast: Boolean(acc?.highContrast),
+    textScale: VALID_TEXT_SCALES.includes(
+      acc?.textScale as AccessibilitySettings['textScale']
+    )
+      ? (acc?.textScale as AccessibilitySettings['textScale'])
+      : DEFAULT_ACCESSIBILITY.textScale,
+    spokenFeedback:
+      typeof acc?.spokenFeedback === 'boolean'
+        ? acc.spokenFeedback
+        : DEFAULT_ACCESSIBILITY.spokenFeedback,
+  };
+}
+
+/**
+ * Ensures root user document exists for the authenticated UID without
+ * seeding any sample medications, hospitals, contacts, or fake health profiles.
+ */
+export async function ensureUserAccount(user: User): Promise<void> {
+  clearLegacyBrowserCareStorage();
+  const userId = user.uid;
+  const userPath = `users/${userId}`;
+  const userRef = doc(db, 'users', userId);
+
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  const displayName = sanitizeRequiredString(
+    user.displayName || user.email?.split('@')[0],
+    120,
+    'Care Member'
+  );
+  const email = sanitizeString(user.email, 160);
+
+  if (!userSnap.exists()) {
+    try {
+      await setDoc(userRef, {
+        ownerId: userId,
+        email,
+        displayName,
+        emergencyNumber: '911',
+        remindersEnabled: true,
+        accessibility: DEFAULT_ACCESSIBILITY,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+  } else {
+    const existingData = userSnap.data();
+    const needsMigration =
+      'seeded' in existingData ||
+      typeof existingData.email !== 'string' ||
+      typeof existingData.remindersEnabled !== 'boolean' ||
+      typeof existingData.emergencyNumber !== 'string' ||
+      !existingData.emergencyNumber.trim() ||
+      typeof existingData.displayName !== 'string' ||
+      !existingData.displayName.trim() ||
+      existingData.ownerId !== userId ||
+      !existingData.accessibility ||
+      !existingData.createdAt;
+
+    if (needsMigration) {
+      try {
+        await updateDoc(userRef, {
+          ownerId: userId,
+          email: sanitizeString(existingData.email, 160, email),
+          displayName: sanitizeRequiredString(
+            existingData.displayName,
+            120,
+            displayName
+          ),
+          emergencyNumber: sanitizeRequiredString(
+            existingData.emergencyNumber,
+            30,
+            '911'
+          ),
+          remindersEnabled:
+            typeof existingData.remindersEnabled === 'boolean'
+              ? existingData.remindersEnabled
+              : true,
+          accessibility: sanitizeAccessibility(existingData.accessibility),
+          ...('seeded' in existingData ? { seeded: deleteField() } : {}),
+          ...(!existingData.createdAt ? { createdAt: serverTimestamp() } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, userPath);
+      }
+    }
+  }
+
+  // Ensure today's dailyProgress doc exists (empty array for new users)
+  const dateKey = getLocalDateKey();
+  const progressPath = `users/${userId}/dailyProgress/${dateKey}`;
+  const progressRef = doc(db, 'users', userId, 'dailyProgress', dateKey);
+  try {
+    const progressSnap = await getDoc(progressRef);
+    if (!progressSnap.exists()) {
+      await setDoc(progressRef, {
+        ownerId: userId,
+        dateKey,
+        completedExerciseIds: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, progressPath);
+  }
+}
+
+export interface CareStoreCallbacks {
+  onUserAccount: (data: {
+    emergencyNumber: string;
+    remindersEnabled: boolean;
+    accessibility: AccessibilitySettings;
+    displayName: string;
+    email: string;
+  }) => void;
+  onUserProfile: (profile: UserProfile | null) => void;
+  onMedications: (meds: Medication[]) => void;
+  onMedicationLogs: (logs: MedicationLog[]) => void;
+  onContacts: (contacts: EmergencyContact[]) => void;
+  onHospitals: (hospitals: HospitalFacility[]) => void;
+  onCompletedExercises: (ids: string[]) => void;
+  onAiGuidance: (guidance: PersonalizedAiGuidance | null) => void;
+  onInitialLoadComplete: () => void;
+}
+
+export function subscribeToUserCareData(
+  userId: string,
+  userEmail: string,
+  callbacks: CareStoreCallbacks
+): Unsubscribe {
+  const loaded = {
+    user: false,
+    profile: false,
+    meds: false,
+    logs: false,
+    contacts: false,
+    hospitals: false,
+    progress: false,
+    ai: false,
+  };
+  const checkDone = () => {
+    if (
+      loaded.user &&
+      loaded.profile &&
+      loaded.meds &&
+      loaded.logs &&
+      loaded.contacts &&
+      loaded.hospitals &&
+      loaded.progress &&
+      loaded.ai
+    ) {
+      callbacks.onInitialLoadComplete();
+    }
+  };
+
+  const userPath = `users/${userId}`;
+  const unsubUser = onSnapshot(
+    doc(db, 'users', userId),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        callbacks.onUserAccount({
+          emergencyNumber: sanitizeRequiredString(d.emergencyNumber, 30, '911'),
+          remindersEnabled:
+            typeof d.remindersEnabled === 'boolean' ? d.remindersEnabled : true,
+          accessibility: sanitizeAccessibility(d.accessibility),
+          displayName: sanitizeRequiredString(d.displayName, 120, 'Care Member'),
+          email: sanitizeString(d.email, 160, userEmail),
+        });
+      }
+      loaded.user = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, userPath)
+  );
+
+  const profilePath = `users/${userId}/userProfiles/primary`;
+  const unsubProfile = onSnapshot(
+    doc(db, 'users', userId, 'userProfiles', 'primary'),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        callbacks.onUserProfile({
+          fullName: sanitizeString(d.fullName, 120),
+          age: sanitizeString(d.age, 12),
+          dateOfBirth: sanitizeString(d.dateOfBirth, 40),
+          gender: sanitizeString(d.gender, 40),
+          email: sanitizeString(d.email, 160, userEmail),
+          bloodGroup: sanitizeString(d.bloodGroup, 40),
+          allergies: sanitizeString(d.allergies, 400),
+          medicalConditions: sanitizeString(d.medicalConditions, 500),
+          currentConcerns: sanitizeString(d.currentConcerns, 400),
+          mobilityLimitations: sanitizeString(d.mobilityLimitations, 300),
+          dietaryRestrictions: sanitizeString(d.dietaryRestrictions, 300),
+          height: sanitizeString(d.height, 40),
+          weight: sanitizeString(d.weight, 40),
+          doctorName: sanitizeString(d.doctorName, 120),
+          doctorContact: sanitizeString(d.doctorContact, 40),
+          homeAddress: sanitizeString(d.homeAddress, 300),
+          activityLevel: VALID_ACTIVITY_LEVELS.includes(d.activityLevel)
+            ? (d.activityLevel as ActivityLevel)
+            : 'Light',
+          wellnessGoals: sanitizeString(d.wellnessGoals, 300),
+          isCompleted: Boolean(d.isCompleted),
+        });
+      } else {
+        callbacks.onUserProfile(null);
+      }
+      loaded.profile = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, profilePath)
+  );
+
+  const medsPath = `users/${userId}/medications`;
+  const unsubMeds = onSnapshot(
+    query(collection(db, 'users', userId, 'medications'), where('ownerId', '==', userId)),
+    (snap) => {
+      const meds: Medication[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 120),
+          dosage: sanitizeString(d.dosage, 120),
+          instructions: sanitizeString(d.instructions, 300),
+          startDate: sanitizeString(d.startDate, 20),
+          endDate: sanitizeString(d.endDate, 20),
+          times: sanitizeTimesArray(d.times),
+          frequency: VALID_FREQUENCIES.includes(d.frequency)
+            ? (d.frequency as MedicationFrequency)
+            : 'Once Daily',
+          specificDays: sanitizeSpecificDays(d.specificDays),
+          notes: sanitizeString(d.notes, 400),
+          remindersEnabled:
+            typeof d.remindersEnabled === 'boolean' ? d.remindersEnabled : true,
+        };
+      });
+      callbacks.onMedications(meds);
+      loaded.meds = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, medsPath)
+  );
+
+  const logsPath = `users/${userId}/medicationLogs`;
+  const unsubLogs = onSnapshot(
+    query(collection(db, 'users', userId, 'medicationLogs'), where('ownerId', '==', userId)),
+    (snap) => {
+      const logs: MedicationLog[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          medicationId: sanitizeString(d.medicationId, 128),
+          medicationName: sanitizeString(d.medicationName, 120),
+          dosage: sanitizeString(d.dosage, 120),
+          scheduledDate: sanitizeString(d.scheduledDate, 20),
+          scheduledTime: sanitizeTime24h(d.scheduledTime),
+          status: (['taken', 'snoozed', 'skipped'].includes(String(d.status))
+            ? d.status
+            : 'taken') as MedicationLogStatus,
+          snoozedUntil: sanitizeString(d.snoozedUntil, 40),
+          actionAt: sanitizeString(d.actionAt, 60),
+        };
+      });
+      callbacks.onMedicationLogs(logs);
+      loaded.logs = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, logsPath)
+  );
+
+  const contactsPath = `users/${userId}/emergencyContacts`;
+  const unsubContacts = onSnapshot(
+    query(
+      collection(db, 'users', userId, 'emergencyContacts'),
+      where('ownerId', '==', userId)
+    ),
+    (snap) => {
+      const contacts: EmergencyContact[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 120),
+          relationship: sanitizeString(d.relationship, 120),
+          phone: sanitizeString(d.phone, 40),
+          altPhone: sanitizeString(d.altPhone, 40),
+          notes: sanitizeString(d.notes, 300),
+          isPrimaryEmergency: Boolean(d.isPrimaryEmergency),
+          supportsVideoCall: Boolean(d.supportsVideoCall),
+          avatarVariant: VALID_AVATARS.includes(d.avatarVariant)
+            ? d.avatarVariant
+            : 'caregiver',
+        };
+      });
+      callbacks.onContacts(contacts);
+      loaded.contacts = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, contactsPath)
+  );
+
+  const hospitalsPath = `users/${userId}/hospitals`;
+  const unsubHospitals = onSnapshot(
+    query(collection(db, 'users', userId, 'hospitals'), where('ownerId', '==', userId)),
+    (snap) => {
+      const hospitals: HospitalFacility[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 150),
+          doctorName: sanitizeString(d.doctorName, 120),
+          department: sanitizeString(d.department, 120),
+          category: VALID_CATEGORIES.includes(d.category)
+            ? (d.category as FacilityCategory)
+            : 'Hospital',
+          address: sanitizeString(d.address, 300),
+          phone: sanitizeString(d.phone, 40),
+          appointmentDate: sanitizeString(d.appointmentDate, 40),
+          notes: sanitizeString(d.notes, 400),
+        };
+      });
+      callbacks.onHospitals(hospitals);
+      loaded.hospitals = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, hospitalsPath)
+  );
+
+  const dateKey = getLocalDateKey();
+  const progressPath = `users/${userId}/dailyProgress/${dateKey}`;
+  const unsubProgress = onSnapshot(
+    doc(db, 'users', userId, 'dailyProgress', dateKey),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        callbacks.onCompletedExercises(
+          Array.isArray(d.completedExerciseIds)
+            ? d.completedExerciseIds.map(String)
+            : []
+        );
+      } else {
+        callbacks.onCompletedExercises([]);
+      }
+      loaded.progress = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, progressPath)
+  );
+
+  const aiPath = `users/${userId}/exerciseRecommendations/latest`;
+  const unsubAi = onSnapshot(
+    doc(db, 'users', userId, 'exerciseRecommendations', 'latest'),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        callbacks.onAiGuidance({
+          wellnessSummary: sanitizeString(d.wellnessSummary, 2000),
+          exerciseAdaptations: Array.isArray(d.exerciseAdaptations)
+            ? d.exerciseAdaptations.map((item: Record<string, unknown>) => ({
+                exerciseId: sanitizeString(item?.exerciseId, 80),
+                suitabilityNote: sanitizeString(item?.suitabilityNote, 400),
+                easierAlternative: sanitizeString(item?.easierAlternative, 400),
+              }))
+            : [],
+          foodGuidanceSummary: sanitizeString(d.foodGuidanceSummary, 2000),
+          allergyWarnings: Array.isArray(d.allergyWarnings)
+            ? d.allergyWarnings.map((w) => sanitizeString(w, 300)).filter(Boolean)
+            : [],
+          safeFoodIdeas: Array.isArray(d.safeFoodIdeas)
+            ? d.safeFoodIdeas.map((f: Record<string, unknown>) => ({
+                title: sanitizeString(f?.title, 140),
+                whySuitable: sanitizeString(f?.whySuitable, 400),
+              }))
+            : [],
+          doctorQuestions: Array.isArray(d.doctorQuestions)
+            ? d.doctorQuestions.map((q) => sanitizeString(q, 300)).filter(Boolean)
+            : [],
+          disclaimer: sanitizeString(d.disclaimer, 600),
+          generatedAt: sanitizeString(d.generatedAt, 60),
+        });
+      } else {
+        callbacks.onAiGuidance(null);
+      }
+      loaded.ai = true;
+      checkDone();
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, aiPath)
+  );
+
+  return () => {
+    unsubUser();
+    unsubProfile();
+    unsubMeds();
+    unsubLogs();
+    unsubContacts();
+    unsubHospitals();
+    unsubProgress();
+    unsubAi();
+  };
+}
+
+// --- User Profile CRUD ---
+
+export async function saveUserProfileInDb(
+  userId: string,
+  profile: UserProfile
+): Promise<void> {
+  const path = `users/${userId}/userProfiles/primary`;
+  const ref = doc(db, 'users', userId, 'userProfiles', 'primary');
+  const payload = {
+    fullName: sanitizeString(profile.fullName, 120),
+    age: sanitizeString(profile.age, 12),
+    dateOfBirth: sanitizeString(profile.dateOfBirth, 40),
+    gender: sanitizeString(profile.gender, 40),
+    email: sanitizeString(profile.email, 160),
+    bloodGroup: sanitizeString(profile.bloodGroup, 40),
+    allergies: sanitizeString(profile.allergies, 400),
+    medicalConditions: sanitizeString(profile.medicalConditions, 500),
+    currentConcerns: sanitizeString(profile.currentConcerns, 400),
+    mobilityLimitations: sanitizeString(profile.mobilityLimitations, 300),
+    dietaryRestrictions: sanitizeString(profile.dietaryRestrictions, 300),
+    height: sanitizeString(profile.height, 40),
+    weight: sanitizeString(profile.weight, 40),
+    doctorName: sanitizeString(profile.doctorName, 120),
+    doctorContact: sanitizeString(profile.doctorContact, 40),
+    homeAddress: sanitizeString(profile.homeAddress, 300),
+    activityLevel: VALID_ACTIVITY_LEVELS.includes(profile.activityLevel)
+      ? profile.activityLevel
+      : 'Light',
+    wellnessGoals: sanitizeString(profile.wellnessGoals, 300),
+    isCompleted: true,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: userId,
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, payload);
+    }
+
+    if (payload.fullName) {
+      try {
+        await updateDoc(doc(db, 'users', userId), {
+          displayName: payload.fullName,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (syncError) {
+        // Non-fatal: primary profile doc already saved; log if user root doc sync fails
+        console.warn('Could not sync displayName to root user doc:', syncError);
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteUserProfileInDb(userId: string): Promise<void> {
+  const path = `users/${userId}/userProfiles/primary`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'userProfiles', 'primary'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Medications & Dose Logs ---
+
+export async function addMedicationInDb(
+  userId: string,
+  med: Omit<Medication, 'id'>
+): Promise<void> {
+  const medId = `med-${Date.now()}`;
+  const path = `users/${userId}/medications/${medId}`;
+  try {
+    await setDoc(doc(db, 'users', userId, 'medications', medId), {
+      ownerId: userId,
+      name: sanitizeRequiredString(med.name, 120, 'Medication'),
+      dosage: sanitizeRequiredString(med.dosage, 120, '1 tablet'),
+      instructions: sanitizeString(med.instructions, 300),
+      startDate: sanitizeString(med.startDate, 20) || getLocalDateKey(),
+      endDate: sanitizeString(med.endDate, 20),
+      times: sanitizeTimesArray(med.times),
+      frequency: VALID_FREQUENCIES.includes(med.frequency)
+        ? med.frequency
+        : 'Once Daily',
+      specificDays: sanitizeSpecificDays(med.specificDays),
+      notes: sanitizeString(med.notes, 400),
+      remindersEnabled:
+        typeof med.remindersEnabled === 'boolean' ? med.remindersEnabled : true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMedicationInDb(
+  userId: string,
+  med: Medication
+): Promise<void> {
+  const path = `users/${userId}/medications/${med.id}`;
+  try {
+    await updateDoc(doc(db, 'users', userId, 'medications', med.id), {
+      name: sanitizeRequiredString(med.name, 120, 'Medication'),
+      dosage: sanitizeRequiredString(med.dosage, 120, '1 tablet'),
+      instructions: sanitizeString(med.instructions, 300),
+      startDate: sanitizeString(med.startDate, 20) || getLocalDateKey(),
+      endDate: sanitizeString(med.endDate, 20),
+      times: sanitizeTimesArray(med.times),
+      frequency: VALID_FREQUENCIES.includes(med.frequency)
+        ? med.frequency
+        : 'Once Daily',
+      specificDays: sanitizeSpecificDays(med.specificDays),
+      notes: sanitizeString(med.notes, 400),
+      remindersEnabled: Boolean(med.remindersEnabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleMedicationReminderInDb(
+  userId: string,
+  medId: string,
+  nextEnabled: boolean
+): Promise<void> {
+  const path = `users/${userId}/medications/${medId}`;
+  try {
+    await updateDoc(doc(db, 'users', userId, 'medications', medId), {
+      remindersEnabled: nextEnabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMedicationInDb(
+  userId: string,
+  medId: string
+): Promise<void> {
+  const path = `users/${userId}/medications/${medId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'medications', medId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertMedicationLogInDb(
+  userId: string,
+  params: {
+    medication: Medication;
+    scheduledDate: string;
+    scheduledTime: string;
+    status: MedicationLogStatus;
+    snoozedUntil?: string;
+  }
+): Promise<void> {
+  const logId = buildDoseLogId(
+    params.medication.id,
+    params.scheduledDate,
+    params.scheduledTime
+  );
+  const path = `users/${userId}/medicationLogs/${logId}`;
+  const ref = doc(db, 'users', userId, 'medicationLogs', logId);
+  const actionAt = new Date().toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: userId,
+        medicationId: params.medication.id,
+        medicationName: sanitizeRequiredString(
+          params.medication.name,
+          120,
+          'Medication'
+        ),
+        dosage: sanitizeString(params.medication.dosage, 120),
+        scheduledDate: params.scheduledDate,
+        scheduledTime: sanitizeTime24h(params.scheduledTime),
+        status: params.status,
+        snoozedUntil: sanitizeString(params.snoozedUntil ?? '', 40),
+        actionAt: sanitizeString(actionAt, 60),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        status: params.status,
+        snoozedUntil: sanitizeString(params.snoozedUntil ?? '', 40),
+        actionAt: sanitizeString(actionAt, 60),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeMedicationLogInDb(
+  userId: string,
+  medicationId: string,
+  scheduledDate: string,
+  scheduledTime: string
+): Promise<void> {
+  const logId = buildDoseLogId(medicationId, scheduledDate, scheduledTime);
+  const path = `users/${userId}/medicationLogs/${logId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'medicationLogs', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Hospitals & Healthcare Providers ---
+
+export async function addHospitalInDb(
+  userId: string,
+  facility: Omit<HospitalFacility, 'id'>
+): Promise<void> {
+  const hospId = `hosp-${Date.now()}`;
+  const path = `users/${userId}/hospitals/${hospId}`;
+  try {
+    await setDoc(doc(db, 'users', userId, 'hospitals', hospId), {
+      ownerId: userId,
+      name: sanitizeRequiredString(facility.name, 150, 'Healthcare Facility'),
+      doctorName: sanitizeString(facility.doctorName, 120),
+      department: sanitizeString(facility.department, 120),
+      category: VALID_CATEGORIES.includes(facility.category)
+        ? facility.category
+        : 'Hospital',
+      address: sanitizeRequiredString(facility.address, 300, 'Address pending'),
+      phone: sanitizeRequiredString(facility.phone, 40, 'Not provided'),
+      appointmentDate: sanitizeString(facility.appointmentDate, 40),
+      notes: sanitizeString(facility.notes, 400),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateHospitalInDb(
+  userId: string,
+  updated: HospitalFacility
+): Promise<void> {
+  const path = `users/${userId}/hospitals/${updated.id}`;
+  try {
+    await updateDoc(doc(db, 'users', userId, 'hospitals', updated.id), {
+      name: sanitizeRequiredString(updated.name, 150, 'Healthcare Facility'),
+      doctorName: sanitizeString(updated.doctorName, 120),
+      department: sanitizeString(updated.department, 120),
+      category: VALID_CATEGORIES.includes(updated.category)
+        ? updated.category
+        : 'Hospital',
+      address: sanitizeRequiredString(updated.address, 300, 'Address pending'),
+      phone: sanitizeRequiredString(updated.phone, 40, 'Not provided'),
+      appointmentDate: sanitizeString(updated.appointmentDate, 40),
+      notes: sanitizeString(updated.notes, 400),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteHospitalInDb(
+  userId: string,
+  hospitalId: string
+): Promise<void> {
+  const path = `users/${userId}/hospitals/${hospitalId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'hospitals', hospitalId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Emergency Contacts ---
+
+export async function addEmergencyContactInDb(
+  userId: string,
+  contact: Omit<EmergencyContact, 'id'>,
+  allContacts: EmergencyContact[]
+): Promise<void> {
+  const contactId = `contact-${Date.now()}`;
+  const path = `users/${userId}/emergencyContacts/${contactId}`;
+  try {
+    const batch = writeBatch(db);
+    if (contact.isPrimaryEmergency) {
+      for (const existing of allContacts) {
+        if (existing.isPrimaryEmergency) {
+          batch.update(doc(db, 'users', userId, 'emergencyContacts', existing.id), {
+            isPrimaryEmergency: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+    batch.set(doc(db, 'users', userId, 'emergencyContacts', contactId), {
+      ownerId: userId,
+      name: sanitizeRequiredString(contact.name, 120, 'Emergency Contact'),
+      relationship: sanitizeString(contact.relationship, 120),
+      phone: sanitizeRequiredString(contact.phone, 40, 'Not provided'),
+      altPhone: sanitizeString(contact.altPhone, 40),
+      notes: sanitizeString(contact.notes, 300),
+      isPrimaryEmergency: Boolean(contact.isPrimaryEmergency),
+      supportsVideoCall: Boolean(contact.supportsVideoCall),
+      avatarVariant: VALID_AVATARS.includes(contact.avatarVariant)
+        ? contact.avatarVariant
+        : 'caregiver',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateEmergencyContactInDb(
+  userId: string,
+  updated: EmergencyContact,
+  allContacts: EmergencyContact[]
+): Promise<void> {
+  const path = `users/${userId}/emergencyContacts/${updated.id}`;
+  try {
+    const batch = writeBatch(db);
+    if (updated.isPrimaryEmergency) {
+      for (const existing of allContacts) {
+        if (existing.id !== updated.id && existing.isPrimaryEmergency) {
+          batch.update(doc(db, 'users', userId, 'emergencyContacts', existing.id), {
+            isPrimaryEmergency: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+    batch.update(doc(db, 'users', userId, 'emergencyContacts', updated.id), {
+      name: sanitizeRequiredString(updated.name, 120, 'Emergency Contact'),
+      relationship: sanitizeString(updated.relationship, 120),
+      phone: sanitizeRequiredString(updated.phone, 40, 'Not provided'),
+      altPhone: sanitizeString(updated.altPhone, 40),
+      notes: sanitizeString(updated.notes, 300),
+      isPrimaryEmergency: Boolean(updated.isPrimaryEmergency),
+      supportsVideoCall: Boolean(updated.supportsVideoCall),
+      avatarVariant: VALID_AVATARS.includes(updated.avatarVariant)
+        ? updated.avatarVariant
+        : 'caregiver',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteEmergencyContactInDb(
+  userId: string,
+  contactId: string
+): Promise<void> {
+  const path = `users/${userId}/emergencyContacts/${contactId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'emergencyContacts', contactId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Account Preferences, Progress, AI Guidance ---
+
+export async function updateEmergencyNumberInDb(
+  userId: string,
+  emergencyNumber: string
+): Promise<void> {
+  const path = `users/${userId}`;
+  const userRef = doc(db, 'users', userId);
+  const cleanedNumber = sanitizeRequiredString(emergencyNumber, 30, '911');
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      await setDoc(userRef, {
+        ownerId: userId,
+        email: '',
+        displayName: 'Care Member',
+        emergencyNumber: cleanedNumber,
+        remindersEnabled: true,
+        accessibility: DEFAULT_ACCESSIBILITY,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const existingData = snap.data();
+    const needsRepair =
+      'seeded' in existingData ||
+      typeof existingData.email !== 'string' ||
+      typeof existingData.remindersEnabled !== 'boolean' ||
+      !existingData.accessibility ||
+      !existingData.createdAt ||
+      existingData.ownerId !== userId;
+
+    if (needsRepair) {
+      await updateDoc(userRef, {
+        ownerId: userId,
+        email: sanitizeString(existingData.email, 160, ''),
+        displayName: sanitizeRequiredString(
+          existingData.displayName,
+          120,
+          'Care Member'
+        ),
+        emergencyNumber: cleanedNumber,
+        remindersEnabled:
+          typeof existingData.remindersEnabled === 'boolean'
+            ? existingData.remindersEnabled
+            : true,
+        accessibility: sanitizeAccessibility(existingData.accessibility),
+        ...('seeded' in existingData ? { seeded: deleteField() } : {}),
+        ...(!existingData.createdAt ? { createdAt: serverTimestamp() } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(userRef, {
+        emergencyNumber: cleanedNumber,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateRemindersEnabledInDb(
+  userId: string,
+  remindersEnabled: boolean
+): Promise<void> {
+  const path = `users/${userId}`;
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      remindersEnabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateAccessibilityInDb(
+  userId: string,
+  next: AccessibilitySettings
+): Promise<void> {
+  const path = `users/${userId}`;
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      accessibility: sanitizeAccessibility(next),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleExerciseCompleteInDb(
+  userId: string,
+  exerciseId: string,
+  currentCompletedIds: string[]
+): Promise<void> {
+  const dateKey = getLocalDateKey();
+  const path = `users/${userId}/dailyProgress/${dateKey}`;
+  const cleanedId = exerciseId.trim().slice(0, 64);
+  if (!cleanedId) return;
+
+  const nextIds = currentCompletedIds.includes(cleanedId)
+    ? currentCompletedIds.filter((id) => id !== cleanedId)
+    : [...currentCompletedIds, cleanedId].slice(0, 20);
+
+  try {
+    const progressRef = doc(db, 'users', userId, 'dailyProgress', dateKey);
+    const existing = await getDoc(progressRef);
+    if (!existing.exists()) {
+      await setDoc(progressRef, {
+        ownerId: userId,
+        dateKey,
+        completedExerciseIds: nextIds,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(progressRef, {
+        completedExerciseIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function savePersonalizedGuidanceInDb(
+  userId: string,
+  guidance: PersonalizedAiGuidance
+): Promise<void> {
+  const path = `users/${userId}/exerciseRecommendations/latest`;
+  const ref = doc(db, 'users', userId, 'exerciseRecommendations', 'latest');
+  const payload = {
+    wellnessSummary: sanitizeRequiredString(
+      guidance.wellnessSummary,
+      2000,
+      'Gentle daily activity summary.'
+    ),
+    exerciseAdaptations: guidance.exerciseAdaptations.slice(0, 12).map((item) => ({
+      exerciseId: sanitizeString(item.exerciseId, 80),
+      suitabilityNote: sanitizeString(item.suitabilityNote, 400),
+      easierAlternative: sanitizeString(item.easierAlternative, 400),
+    })),
+    foodGuidanceSummary: sanitizeString(guidance.foodGuidanceSummary, 2000),
+    allergyWarnings: guidance.allergyWarnings
+      .slice(0, 15)
+      .map((w) => sanitizeString(w, 300))
+      .filter(Boolean),
+    safeFoodIdeas: guidance.safeFoodIdeas.slice(0, 12).map((f) => ({
+      title: sanitizeString(f.title, 140),
+      whySuitable: sanitizeString(f.whySuitable, 400),
+    })),
+    doctorQuestions: guidance.doctorQuestions
+      .slice(0, 10)
+      .map((q) => sanitizeString(q, 300))
+      .filter(Boolean),
+    disclaimer: sanitizeRequiredString(
+      guidance.disclaimer,
+      600,
+      'General wellness information only. Please consult your healthcare provider before changing diet or exercise.'
+    ),
+    generatedAt: sanitizeRequiredString(
+      guidance.generatedAt,
+      60,
+      new Date().toISOString()
+    ),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: userId,
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export { createEmptyUserProfile };

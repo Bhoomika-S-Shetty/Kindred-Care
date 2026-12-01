@@ -1,0 +1,11 @@
+{
+  "name": "Remix Kindred Care",
+  "description": "High-contrast digital assistance dashboard for seniors with medication reminders, emergency contacts, simplified video calls, voice controls, and local hospital contacts.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

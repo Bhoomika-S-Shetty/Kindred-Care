@@ -1,0 +1,391 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Care Account",
+      "description": "Root account document for an authenticated senior citizen storing display preferences, global reminder toggle, and emergency dispatch number.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "emergencyNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "remindersEnabled": {
+          "type": "boolean"
+        },
+        "accessibility": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "emergencyNumber",
+        "remindersEnabled",
+        "accessibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "User Health Profile",
+      "description": "Personal and health-related profile isolated strictly to the authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "age": { "type": "string", "minLength": 0, "maxLength": 12 },
+        "dateOfBirth": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "gender": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "bloodGroup": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "allergies": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "medicalConditions": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "currentConcerns": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "mobilityLimitations": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "dietaryRestrictions": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "height": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "weight": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "doctorName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "doctorContact": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "homeAddress": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "activityLevel": {
+          "type": "string",
+          "enum": ["Low", "Light", "Moderate"]
+        },
+        "wellnessGoals": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "isCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "fullName",
+        "age",
+        "dateOfBirth",
+        "gender",
+        "email",
+        "bloodGroup",
+        "allergies",
+        "medicalConditions",
+        "currentConcerns",
+        "mobilityLimitations",
+        "dietaryRestrictions",
+        "height",
+        "weight",
+        "doctorName",
+        "doctorContact",
+        "homeAddress",
+        "activityLevel",
+        "wellnessGoals",
+        "isCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "User's personal medication schedule with multiple daily reminder times.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "instructions": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "startDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "endDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "times": { "type": "array" },
+        "frequency": {
+          "type": "string",
+          "enum": ["Once Daily", "Twice Daily", "Multiple Times Daily", "Specific Days"]
+        },
+        "specificDays": { "type": "array" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "remindersEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "dosage",
+        "instructions",
+        "startDate",
+        "endDate",
+        "times",
+        "frequency",
+        "specificDays",
+        "notes",
+        "remindersEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MedicationLog": {
+      "title": "Medication Log",
+      "description": "History log of scheduled doses marked as taken, snoozed, or skipped.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "medicationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "medicationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dosage": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "scheduledDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "scheduledTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["taken", "snoozed", "skipped"]
+        },
+        "snoozedUntil": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "actionAt": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "medicationId",
+        "medicationName",
+        "dosage",
+        "scheduledDate",
+        "scheduledTime",
+        "status",
+        "snoozedUntil",
+        "actionAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HospitalFacility": {
+      "title": "Hospital Facility",
+      "description": "User-saved hospital, clinic, doctor office, or pharmacy.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "doctorName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Hospital", "Clinic", "Emergency Room", "Urgent Care", "Pharmacy"]
+        },
+        "address": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "appointmentDate": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "doctorName",
+        "department",
+        "category",
+        "address",
+        "phone",
+        "appointmentDate",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmergencyContact": {
+      "title": "Emergency Contact",
+      "description": "User's personal emergency or family contact.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationship": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "altPhone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "isPrimaryEmergency": { "type": "boolean" },
+        "supportsVideoCall": { "type": "boolean" },
+        "avatarVariant": {
+          "type": "string",
+          "enum": ["daughter", "son", "doctor", "caregiver"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "relationship",
+        "phone",
+        "altPhone",
+        "notes",
+        "isPrimaryEmergency",
+        "supportsVideoCall",
+        "avatarVariant",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyProgress": {
+      "title": "Daily Exercise Progress",
+      "description": "Tracks gentle exercises completed on a specific date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "completedExerciseIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "dateKey",
+        "completedExerciseIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExerciseRecommendation": {
+      "title": "Personalized Wellness & Guidance",
+      "description": "AI-generated general wellness, activity, and allergy-aware food guidance tailored to the user's profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wellnessSummary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "exerciseAdaptations": { "type": "array" },
+        "foodGuidanceSummary": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "allergyWarnings": { "type": "array" },
+        "safeFoodIdeas": { "type": "array" },
+        "doctorQuestions": { "type": "array" },
+        "disclaimer": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "generatedAt": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "wellnessSummary",
+        "exerciseAdaptations",
+        "foodGuidanceSummary",
+        "allergyWarnings",
+        "safeFoodIdeas",
+        "doctorQuestions",
+        "disclaimer",
+        "generatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Root account document for the authenticated user."
+    },
+    "/users/{userId}/userProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Isolated personal health profile (profileId = 'primary') restricted strictly to the owner."
+    },
+    "/users/{userId}/medications/{medId}": {
+      "schema": { "$ref": "#/entities/Medication" },
+      "description": "User's personal medications and scheduled reminder times."
+    },
+    "/users/{userId}/medicationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MedicationLog" },
+      "description": "User's medication dose history (taken, snoozed, skipped)."
+    },
+    "/users/{userId}/hospitals/{hospitalId}": {
+      "schema": { "$ref": "#/entities/HospitalFacility" },
+      "description": "User's saved hospitals, clinics, doctors, and pharmacies."
+    },
+    "/users/{userId}/emergencyContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContact" },
+      "description": "User's emergency and family contacts."
+    },
+    "/users/{userId}/dailyProgress/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyProgress" },
+      "description": "Daily completed exercises keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/exerciseRecommendations/{recId}": {
+      "schema": { "$ref": "#/entities/ExerciseRecommendation" },
+      "description": "User's personalized AI wellness and allergy-aware guidance (recId = 'latest')."
+    }
+  }
+}
