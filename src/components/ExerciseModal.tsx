@@ -17,7 +17,6 @@ import {
 } from '../data/exercises';
 import { UserProfile } from '../types/care';
 import { speakText } from '../utils/speech';
-
 interface ExerciseModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -44,12 +43,10 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
 
   const [secondsLeft, setSecondsLeft] = useState(current.durationSeconds);
   const [isRunning, setIsRunning] = useState(false);
-  const [imageBroken, setImageBroken] = useState(false);
 
   useEffect(() => {
     setSecondsLeft(current.durationSeconds);
     setIsRunning(false);
-    setImageBroken(false);
   }, [current]);
 
   useEffect(() => {
@@ -142,23 +139,18 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
           </button>
         </div>
 
-        {/* Large Exercise Illustration */}
-        <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-          {!imageBroken ? (
-            <img
-              src={current.imageUrl}
-              alt={current.imageAlt}
-              referrerPolicy="no-referrer"
-              onError={() => setImageBroken(true)}
-              className="w-full aspect-video object-cover"
-            />
-          ) : (
-            <div className="w-full aspect-video flex flex-col items-center justify-center p-6 text-center bg-emerald-50 dark:bg-emerald-950/40">
-              <Dumbbell className="w-12 h-12 text-emerald-700 dark:text-emerald-300 mb-2" aria-hidden="true" />
-              <p className="text-lg font-extrabold">{current.title}</p>
-            </div>
-          )}
-        </div>
+        {/* Animated Exercise Demonstration */}
+
+
+{/* Exercise Demonstration */}
+<div className="w-full h-[400px] flex items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2">
+  <img
+    src={current.imageUrl}
+    alt={current.imageAlt}
+    className="w-full h-full object-contain object-center rounded-xl"
+  />
+</div>
+
 
         {/* Benefit & Timer Row */}
         <div className="p-5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

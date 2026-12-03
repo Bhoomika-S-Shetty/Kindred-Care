@@ -1,5 +1,10 @@
 import { UserProfile } from '../types/care';
-
+import ankleCircles from '../assets/images/exercise-demos/seated-ankle-circles.png';
+import shoulderRolls from '../assets/images/exercise-demos/shoulder-rolls.png';
+import seatedMarching from '../assets/images/exercise-demos/seated-marching.png';
+import bellyBreathing from '../assets/images/exercise-demos/belly-breathing.png';
+import heelRaises from '../assets/images/exercise-demos/supported-heel-raises.png';
+import gentleWalking from '../assets/images/exercise-demos/gentle-walking.png';
 export interface GentleExercise {
   id: string;
   title: string;
@@ -26,7 +31,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-ankle-circles',
     title: 'Seated Ankle Circles',
-    imageUrl: '/src/assets/images/ex_chair_ankle_circles_1795852106092.jpg',
+    imageUrl:ankleCircles,
     imageAlt: 'Illustration of an older adult seated in a sturdy chair gently lifting one foot to perform ankle circles.',
     durationLabel: '2 minutes',
     durationSeconds: 120,
@@ -46,7 +51,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-shoulder-rolls',
     title: 'Gentle Shoulder & Neck Rolls',
-    imageUrl: '/src/assets/images/ex_shoulder_neck_rolls_1795852106108.jpg',
+    imageUrl: shoulderRolls,
     imageAlt: 'Illustration of a senior seated upright rolling both shoulders gently backward to release tension.',
     durationLabel: '90 seconds',
     durationSeconds: 90,
@@ -66,7 +71,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-seated-marching',
     title: 'Seated Gentle Marching',
-    imageUrl: '/src/assets/images/ex_chair_marching_1795852106249.jpg',
+    imageUrl: seatedMarching,
     imageAlt: 'Illustration of an older adult seated in a chair holding the sides of the seat while gently lifting one knee at a time.',
     durationLabel: '2 minutes',
     durationSeconds: 120,
@@ -86,7 +91,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-deep-breathing',
     title: 'Calm Belly Breathing & Arm Reach',
-    imageUrl: '/src/assets/images/ex_deep_breathing_1795852107907.jpg',
+    imageUrl: bellyBreathing,
     imageAlt: 'Illustration of a senior seated comfortably with one hand on their belly practicing calm deep breathing.',
     durationLabel: '2 minutes',
     durationSeconds: 120,
@@ -106,7 +111,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-heel-raises',
     title: 'Supported Heel Raises',
-    imageUrl: '/src/assets/images/ex_supported_heel_raises_1795852106562.jpg',
+    imageUrl: heelRaises,
     imageAlt: 'Illustration of a senior standing behind a sturdy chair holding the backrest with both hands while gently lifting their heels.',
     durationLabel: '2 minutes',
     durationSeconds: 120,
@@ -126,7 +131,7 @@ export const GENTLE_EXERCISES: GentleExercise[] = [
   {
     id: 'ex-gentle-walking',
     title: 'Supported Indoor Hallway Walk',
-    imageUrl: '/src/assets/images/ex_gentle_walking_1795852108087.jpg',
+    imageUrl: gentleWalking,
     imageAlt: 'Illustration of an older adult walking slowly at a comfortable pace in a bright indoor hallway near supportive seating.',
     durationLabel: '3 to 5 minutes',
     durationSeconds: 180,

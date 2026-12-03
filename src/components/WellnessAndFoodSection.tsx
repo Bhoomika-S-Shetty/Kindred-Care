@@ -19,7 +19,6 @@ import {
 import { fetchPersonalizedGuidance } from '../services/backendApi';
 import { PersonalizedAiGuidance, UserProfile } from '../types/care';
 import { speakText } from '../utils/speech';
-
 interface WellnessAndFoodSectionProps {
   userProfile: UserProfile | null;
   completedExercises: string[];
@@ -257,28 +256,17 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
                 className="p-6 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 flex flex-col justify-between gap-5"
               >
                 <div className="space-y-4">
-                  {/* Large High-Contrast Exercise Illustration */}
-                  <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                    {!brokenImages[exercise.id] ? (
-                      <img
-                        src={exercise.imageUrl}
-                        alt={exercise.imageAlt}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, [exercise.id]: true }))
-                        }
-                        className="w-full aspect-video object-cover"
-                      />
-                    ) : (
-                      <div className="w-full aspect-video flex flex-col items-center justify-center p-6 text-center bg-emerald-50 dark:bg-emerald-950/40">
-                        <Dumbbell className="w-12 h-12 text-emerald-700 dark:text-emerald-300 mb-2" aria-hidden="true" />
-                        <p className="text-lg font-extrabold">{exercise.title}</p>
-                        <p className="text-sm text-slate-600 dark:text-slate-300">
-                          {exercise.posture}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  {/* Animated Exercise Demonstration */}
+
+{/* Exercise Demonstration */}
+<div className="w-full h-[400px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2">
+  <img
+    src={exercise.imageUrl}
+    alt={exercise.imageAlt}
+    className="w-full h-full object-contain object-center rounded-2xl"
+  />
+</div>
+
 
                   {/* Title & Metadata */}
                   <div>
