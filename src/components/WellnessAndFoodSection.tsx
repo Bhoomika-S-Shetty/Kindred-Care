@@ -95,29 +95,6 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
             {exercisePlan.profileNote}
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={handleGenerateAiGuidance}
-          disabled={aiLoading}
-          className="min-h-[52px] px-6 py-3 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-slate-950 font-extrabold text-base flex items-center gap-2.5 whitespace-nowrap cursor-pointer disabled:opacity-60 self-start lg:self-auto"
-        >
-          {aiLoading ? (
-            <>
-              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-              <span>Personalizing Guidance...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-5 h-5" aria-hidden="true" />
-              <span>
-                {userProfile?.isCompleted
-                  ? 'Generate AI Wellness Plan'
-                  : 'Complete Profile for AI Guidance'}
-              </span>
-            </>
-          )}
-        </button>
       </div>
 
       {/* Prompt if Profile Incomplete */}
@@ -234,7 +211,7 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight flex items-center gap-2.5">
             <Dumbbell className="w-7 h-7 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-            <span>Guided Gentle Exercises ({exercisePlan.items.length})</span>
+            <span>Guided Gentle Exercises ({exercisePlan.items.filter(item => item.suitability !== 'not-recommended').length})</span>
           </h2>
           {exercisePlan.hasMobilityCaution && (
             <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
@@ -244,7 +221,7 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {exercisePlan.items.map(({ exercise, suitabilityReason, preferEasierAlternative }) => {
+          {exercisePlan.items.map(({ exercise, suitability, suitabilityReason, preferEasierAlternative }) => {
             const isCompleted = completedExercises.includes(exercise.id);
             const aiAdaptation = aiGuidance?.exerciseAdaptations.find(
               (a) => a.exerciseId === exercise.id
@@ -277,9 +254,27 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
                     <h3 className="text-2xl font-extrabold text-slate-950 dark:text-white mt-1">
                       {exercise.title}
                     </h3>
-                    <p className="text-base font-semibold text-sky-800 dark:text-amber-300 mt-1">
-                      {aiAdaptation?.suitabilityNote || suitabilityReason}
-                    </p>
+                   <div className="mt-2 space-y-2">
+  <span
+    className={`inline-flex px-3 py-1 rounded-full text-sm font-extrabold ${
+      suitability === 'recommended'
+        ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
+        : suitability === 'use-caution'
+        ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+        : 'bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200'
+    }`}
+  >
+    {suitability === 'recommended'
+      ? 'Recommended'
+      : suitability === 'use-caution'
+      ? 'Use caution'
+      : 'Not recommended'}
+  </span>
+
+  <p className="text-base font-semibold text-sky-800 dark:text-amber-300">
+    {suitabilityReason}
+  </p>
+</div>
                     <p className="text-base text-slate-700 dark:text-slate-200 mt-1">
                       {exercise.benefit}
                     </p>
@@ -331,18 +326,27 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
                     <span>Read Steps</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onToggleExerciseComplete(exercise.id)}
-                    className={`flex-1 min-h-[48px] px-5 py-2.5 rounded-xl font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer ${
-                      isCompleted
-                        ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-400'
-                        : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950 text-white'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
-                    <span>{isCompleted ? 'Completed Today (Undo)' : 'Mark Done Today'}</span>
-                  </button>
+                 <button
+  type="button"
+  onClick={() => onToggleExerciseComplete(exercise.id)}
+  disabled={suitability === 'not-recommended'}
+  className={`flex-1 min-h-[48px] px-5 py-2.5 rounded-xl font-extrabold text-base flex items-center justify-center gap-2 ${
+    suitability === 'not-recommended'
+      ? 'bg-slate-200 text-slate-500 border-2 border-slate-300 cursor-not-allowed dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+      : isCompleted
+      ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-400 cursor-pointer'
+      : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950 text-white cursor-pointer'
+  }`}
+>
+  <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+  <span>
+    {suitability === 'not-recommended'
+      ? 'Not Available'
+      : isCompleted
+      ? 'Completed Today (Undo)'
+      : 'Mark Done Today'}
+  </span>
+</button>
                 </div>
               </article>
             );

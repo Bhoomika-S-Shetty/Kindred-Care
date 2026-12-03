@@ -36,10 +36,18 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
     () => getPersonalizedExercisePlan(userProfile),
     [userProfile]
   );
-  const [index, setIndex] = useState(0);
-  const safeIndex = index < plan.items.length ? index : 0;
-  const activeItem = plan.items[safeIndex];
-  const current = activeItem.exercise;
+  const availableItems = plan.items.filter(
+  (item) => item.suitability !== 'not-recommended'
+);
+ const [index, setIndex] = useState(0);
+
+const safeIndex =
+  availableItems.length > 0
+    ? index % availableItems.length
+    : 0;
+
+const activeItem = availableItems[safeIndex];
+const current = activeItem?.exercise;
 
   const [secondsLeft, setSecondsLeft] = useState(current.durationSeconds);
   const [isRunning, setIsRunning] = useState(false);
@@ -78,6 +86,29 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
 
   if (!isOpen) return null;
 
+if (!current || !activeItem) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-lg rounded-2xl bg-white p-6 text-center shadow-xl dark:bg-slate-900">
+        <ShieldAlert className="mx-auto mb-3 h-12 w-12 text-amber-600" />
+        <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+          Exercise guidance needed
+        </h2>
+        <p className="mt-3 text-base text-slate-700 dark:text-slate-300">
+          Based on the information in your profile, none of the available exercises can currently be suggested. Please consult your healthcare professional for suitable movement options.
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-5 rounded-xl bg-sky-700 px-6 py-3 font-bold text-white hover:bg-sky-800"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
   const isCompleted = completedIds.includes(current.id);
 
   const formatTimer = (secs: number) => {
@@ -87,15 +118,18 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
   };
 
   const handleSuggestAnother = () => {
-    const nextIdx = (safeIndex + 1) % plan.items.length;
-    setIndex(nextIdx);
-    const nextEx = plan.items[nextIdx].exercise;
-    speakText(
-      `Next suggestion: ${nextEx.title}. ${nextEx.durationLabel}. ${nextEx.repetitions}.`,
-      true
-    );
-  };
+  if (availableItems.length <= 1) return;
 
+  const nextIdx = (safeIndex + 1) % availableItems.length;
+  setIndex(nextIdx);
+
+  const nextEx = availableItems[nextIdx].exercise;
+
+  speakText(
+    `Next suggestion: ${nextEx.title}. ${nextEx.durationLabel}. ${nextEx.repetitions}.`,
+    true
+  );
+};
   const handleReadSteps = () => {
     const script = `${current.title}. ${current.posture}, ${current.durationLabel}. ${current.repetitions}. ${current.benefit} Steps: ${current.steps.join(' ')} Easier option: ${current.easierAlternative}. ${STOP_WARNING_TEXT}`;
     speakText(script, true);
@@ -249,19 +283,26 @@ export const ExerciseModal: React.FC<ExerciseModalProps> = ({
           </button>
 
           <button
-            type="button"
-            onClick={() => onToggleComplete(current.id)}
-            className={`min-h-[52px] px-6 py-3 rounded-xl font-extrabold text-base flex items-center gap-2 cursor-pointer ${
-              isCompleted
-                ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-400'
-                : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950 text-white'
-            }`}
-          >
-            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
-            <span>
-              {isCompleted ? 'Completed Today (Undo)' : 'Mark Exercise Done'}
-            </span>
-          </button>
+  type="button"
+  onClick={() => onToggleComplete(current.id)}
+  disabled={activeItem.suitability === 'not-recommended'}
+  className={`min-h-[52px] px-6 py-3 rounded-xl font-extrabold text-base flex items-center gap-2 ${
+    activeItem.suitability === 'not-recommended'
+      ? 'bg-slate-200 text-slate-500 border-2 border-slate-300 cursor-not-allowed dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+      : isCompleted
+      ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-400 cursor-pointer'
+      : 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950 text-white cursor-pointer'
+  }`}
+>
+  <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+  <span>
+    {activeItem.suitability === 'not-recommended'
+      ? 'Not Available'
+      : isCompleted
+      ? 'Completed Today (Undo)'
+      : 'Mark Exercise Done'}
+  </span>
+</button>
         </div>
       </div>
     </div>

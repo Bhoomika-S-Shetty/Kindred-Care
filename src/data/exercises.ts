@@ -156,6 +156,19 @@ export interface PersonalizedExerciseItem {
   preferEasierAlternative: boolean;
 }
 
+
+export type ExerciseSuitability =
+  | 'recommended'
+  | 'use-caution'
+  | 'not-recommended';
+
+export interface PersonalizedExerciseItem {
+  exercise: GentleExercise;
+  suitability: ExerciseSuitability;
+  suitabilityReason: string;
+  preferEasierAlternative: boolean;
+}
+
 export interface PersonalizedExercisePlan {
   items: PersonalizedExerciseItem[];
   hasMobilityCaution: boolean;
@@ -166,86 +179,110 @@ export interface PersonalizedExercisePlan {
 export function getPersonalizedExercisePlan(
   profile: UserProfile | null
 ): PersonalizedExercisePlan {
-  if (!profile || !profile.isCompleted) {
-    return {
-      items: GENTLE_EXERCISES.map((exercise) => ({
-        exercise,
-        suitabilityReason: 'General gentle daily movement.',
-        preferEasierAlternative: false,
-      })),
-      hasMobilityCaution: false,
-      hasSeriousConditionWarning: false,
-      profileNote: 'Complete your health profile to personalize these exercises for your mobility and health needs.',
-    };
-  }
+  const profileIncomplete = !profile || !profile.isCompleted;
 
-  const combinedText = [
-    profile.mobilityLimitations,
-    profile.medicalConditions,
-    profile.currentConcerns,
-  ]
-    .join(' ')
-    .toLowerCase();
+  const combinedText = profile
+    ? [
+        profile.mobilityLimitations,
+        profile.medicalConditions,
+        profile.currentConcerns,
+      ]
+        .join(' ')
+        .toLowerCase()
+    : '';
 
-  const mobilityLower = profile.mobilityLimitations.toLowerCase();
+  const mobilityLower = profile?.mobilityLimitations?.toLowerCase() ?? '';
+
   const hasMobilityCaution =
-    mobilityLower.trim().length > 0 ||
-    /balance|fall|cane|walker|wheelchair|knee|hip|arthritis|dizz|vertigo/.test(combinedText);
-
-  const hasSeriousConditionWarning =
-    /heart|cardiac|stroke|copd|asthma|breath|surgery|angina|pacemaker|uncontrolled|fracture|chest/.test(
+    /balance|fall|cane|walker|wheelchair|knee|hip|arthritis|dizz|vertigo|cannot stand|cannot walk|bedridden/.test(
       combinedText
     );
 
-  const ageNum = Number(profile.age);
-  const lowActivity = profile.activityLevel === 'Low' || (!Number.isNaN(ageNum) && ageNum >= 80);
+  const hasSeriousConditionWarning =
+    /heart|cardiac|stroke|copd|asthma|breath|surgery|angina|pacemaker|uncontrolled|fracture|chest|blood pressure/.test(
+      combinedText
+    );
 
-  const filtered: PersonalizedExerciseItem[] = [];
+  const ageNum = Number(profile?.age);
+  const lowActivity =
+    profile?.activityLevel === 'Low' ||
+    (!Number.isNaN(ageNum) && ageNum >= 80);
 
-  for (const exercise of GENTLE_EXERCISES) {
-    const conflicts = exercise.avoidIfKeywords.some((kw) => combinedText.includes(kw));
-    if (conflicts) {
-      continue;
+  const items: PersonalizedExerciseItem[] = GENTLE_EXERCISES.map(
+    (exercise) => {
+      if (profileIncomplete) {
+        return {
+          exercise,
+          suitability: 'use-caution',
+          suitabilityReason:
+            'Complete the health profile before receiving personalized exercise recommendations.',
+          preferEasierAlternative: false,
+        };
+      }
+
+      const conflicts = exercise.avoidIfKeywords.filter((keyword) =>
+        combinedText.includes(keyword)
+      );
+
+      if (conflicts.length > 0) {
+        return {
+          exercise,
+          suitability: 'not-recommended',
+          suitabilityReason:
+            'Your recorded mobility or health information matches a restriction for this exercise. Do not attempt it without professional guidance.',
+          preferEasierAlternative: false,
+        };
+      }
+
+      const needsCaution =
+        hasSeriousConditionWarning ||
+        (exercise.posture !== 'Seated' &&
+          (hasMobilityCaution || lowActivity));
+
+      if (needsCaution) {
+        let reason =
+          'Your profile indicates that this exercise may need professional assessment or modification.';
+
+        if (exercise.posture !== 'Seated' && hasMobilityCaution) {
+          reason =
+            'Your mobility information suggests that this standing or walking exercise may need modification and professional guidance.';
+        } else if (hasSeriousConditionWarning) {
+          reason =
+            'A health condition or concern is recorded. Ask your healthcare professional whether this movement is appropriate.';
+        } else if (lowActivity) {
+          reason =
+            'Your activity level suggests starting with a gentler option and seeking guidance before progressing.';
+        }
+
+        return {
+          exercise,
+          suitability: 'use-caution',
+          suitabilityReason: reason,
+          preferEasierAlternative: exercise.posture !== 'Seated',
+        };
+      }
+
+      return {
+        exercise,
+        suitability: 'recommended',
+        suitabilityReason: profile.wellnessGoals?.trim()
+          ? `A gentle movement option to explore alongside your goal: ${profile.wellnessGoals.trim()}.`
+          : `A gentle ${exercise.posture.toLowerCase()} movement option based on the information entered in your profile.`,
+        preferEasierAlternative: false,
+      };
     }
-
-    const preferAlternative =
-      exercise.posture !== 'Seated' && (hasMobilityCaution || lowActivity);
-
-    let suitabilityReason = `Matches your ${profile.activityLevel.toLowerCase()} activity level.`;
-    if (exercise.posture === 'Seated' && hasMobilityCaution) {
-      suitabilityReason = 'Seated posture selected to protect balance and reduce joint strain.';
-    } else if (preferAlternative) {
-      suitabilityReason =
-        'Standing/walking option — review the easier seated alternative first based on your mobility notes.';
-    } else if (profile.wellnessGoals.trim()) {
-      suitabilityReason = `Supports your goal: ${profile.wellnessGoals.trim()}.`;
-    }
-
-    filtered.push({
-      exercise,
-      suitabilityReason,
-      preferEasierAlternative: preferAlternative,
-    });
-  }
-
-  // Always guarantee safe seated exercises remain available
-  if (filtered.length === 0) {
-    for (const ex of GENTLE_EXERCISES.filter((e) => e.posture === 'Seated')) {
-      filtered.push({
-        exercise: ex,
-        suitabilityReason: 'Seated gentle movement chosen for comfort and safety.',
-        preferEasierAlternative: true,
-      });
-    }
-  }
+  );
 
   return {
-    items: filtered,
+    items,
     hasMobilityCaution,
     hasSeriousConditionWarning,
-    profileNote: `Adapted for ${profile.fullName || 'your profile'} (${profile.activityLevel} activity level).`,
+    profileNote: profileIncomplete
+      ? 'Complete your health profile to personalize exercise suggestions.'
+      : `Exercise suggestions are based on the information entered in ${profile.fullName || 'your'} profile. These are not medical clearance.`,
   };
 }
+
 
 export interface FoodSuggestion {
   id: string;

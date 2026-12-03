@@ -502,6 +502,7 @@ async function createServer() {
   // Server-side Gemini AI personalization endpoint (non-diagnostic, profile-aware)
   app.post('/api/ai/personalize', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const apiKey = process.env.GEMINI_API_KEY;
+    console.log('Gemini API key loaded:', Boolean(apiKey), 'Length:', apiKey?.trim().length);
     if (!apiKey || apiKey.trim() === '' || apiKey === 'MY_GEMINI_API_KEY') {
       res.status(503).json({
         error:
@@ -544,8 +545,40 @@ async function createServer() {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      async function retryGemini<T>(
+  operation: () => Promise<T>,
+  maxAttempts = 3
+): Promise<T> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      const message =
+        error instanceof Error ? error.message : String(error);
+
+      const isTemporary =
+        status === 503 ||
+        /UNAVAILABLE|high demand|temporarily unavailable/i.test(message);
+
+      if (!isTemporary || attempt === maxAttempts) {
+        throw error;
+      }
+
+      console.log(
+        `Gemini temporarily unavailable. Retry ${attempt}/${maxAttempts}...`
+      );
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, 1500 * attempt)
+      );
+    }
+  }
+
+  throw new Error('Gemini request failed after retries.');
+}
+      const response = await retryGemini(() => ai.models.generateContent({
+        model: 'gemini-3.8-flash',
         config: {
           systemInstruction:
             'You are a warm, clear, non-diagnostic wellness assistant for senior citizens. ' +
@@ -608,7 +641,7 @@ async function createServer() {
           userProfile: profileSummary,
           availableExercises: exercises,
         }),
-      });
+      }));
 
       const rawText = response.text;
       if (!rawText) {
@@ -649,6 +682,8 @@ async function createServer() {
       });
     }
   });
+
+  
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
