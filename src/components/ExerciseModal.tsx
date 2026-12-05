@@ -177,11 +177,13 @@ if (!current || !activeItem) {
 
 
 {/* Exercise Demonstration */}
-<div className="w-full h-[400px] flex items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2">
-  <img
-    src={current.imageUrl}
-    alt={current.imageAlt}
-    className="w-full h-full object-contain object-center rounded-xl"
+<div className="w-full aspect-video overflow-hidden rounded-xl bg-black">
+  <iframe
+    className="w-full h-full"
+    src={`https://www.youtube-nocookie.com/embed/${current.videoId}`}
+    title={`${current.title} demonstration`}
+    allowFullScreen
+    loading="lazy"
   />
 </div>
 

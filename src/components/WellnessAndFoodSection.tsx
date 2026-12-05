@@ -236,11 +236,14 @@ export const WellnessAndFoodSection: React.FC<WellnessAndFoodSectionProps> = ({
                   {/* Animated Exercise Demonstration */}
 
 {/* Exercise Demonstration */}
-<div className="w-full h-[400px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2">
-  <img
-    src={exercise.imageUrl}
-    alt={exercise.imageAlt}
-    className="w-full h-full object-contain object-center rounded-2xl"
+
+<div className="w-full aspect-video overflow-hidden rounded-xl bg-black">
+  <iframe
+    className="w-full h-full"
+    src={`https://www.youtube-nocookie.com/embed/${exercise.videoId}`}
+    title={`${exercise.title} demonstration`}
+    allowFullScreen
+    loading="lazy"
   />
 </div>
 

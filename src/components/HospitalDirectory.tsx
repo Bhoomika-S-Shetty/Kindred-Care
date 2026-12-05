@@ -47,12 +47,35 @@ export function buildDirectionsUrl(destination: string, origin?: string): string
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
-export function buildNearbySearchUrl(queryText: string, locationBias?: string): string {
-  const fullQuery = locationBias?.trim()
-    ? `${queryText} near ${locationBias.trim()}`
-    : queryText;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullQuery)}`;
+
+
+
+export function buildNearbySearchUrl(
+  queryText: string,
+  locationBias?: string
+): string {
+  const location = locationBias?.trim();
+
+  const coordinates = location?.match(
+    /^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/
+  );
+
+  const query = coordinates
+    ? `${queryText} near ${coordinates[1]},${coordinates[2]}`
+    : location
+      ? `${queryText} near ${location}`
+      : queryText;
+
+  const params = new URLSearchParams({
+    api: '1',
+    query,
+  });
+console.log("Google Maps URL:", `https://www.google.com/maps/search/?${params.toString()}`);
+  return `https://www.google.com/maps/search/?${params.toString()}`;
 }
+
+
+
 
 export const HospitalDirectory: React.FC<HospitalDirectoryProps> = ({
   hospitals,
@@ -149,14 +172,19 @@ export const HospitalDirectory: React.FC<HospitalDirectoryProps> = ({
     setLocating(true);
     setLocationNotice(null);
     navigator.geolocation.getCurrentPosition(
+      
       (pos) => {
+        console.log("GPS SUCCESS:", pos.coords.latitude, pos.coords.longitude);
         const latLon = `${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`;
         setCoordsOrigin(latLon);
         setManualLocation(latLon);
         setLocating(false);
         setLocationNotice('Location ready for Nearby Healthcare searches and directions.');
       },
-      () => {
+      (error) => {
+  console.log("GPS ERROR:", error.code, error.message);
+
+  setLocating(false);
         setLocating(false);
         setLocationNotice(
           'Location permission was declined or timed out. You can type your city or address below instead.'
@@ -191,7 +219,11 @@ export const HospitalDirectory: React.FC<HospitalDirectoryProps> = ({
   };
 
   const effectiveOrigin = coordsOrigin || manualLocation;
-
+console.log({
+  coordsOrigin,
+  manualLocation,
+  effectiveOrigin
+});
   return (
     <div className="space-y-8">
       {/* Header */}
