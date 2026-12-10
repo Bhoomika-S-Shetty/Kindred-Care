@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
@@ -30,6 +31,7 @@ import {
   updateMedicationInDb,
   updateRemindersEnabledInDb,
   upsertMedicationLogInDb,
+  UserRole,
 } from './services/careStore';
 import { parseVoiceViaBackend } from './services/backendApi';
 import {
@@ -87,6 +89,9 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(true);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
+  const [accountRole, setAccountRole] = useState<UserRole | null>(null);
+  const requestedRoleRef = useRef<UserRole | null>(null);
+
   const [activeView, setActiveView] = useState<AppView>('home');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [displayName, setDisplayName] = useState<string>('Care Member');
@@ -105,6 +110,7 @@ export default function App() {
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => getBrowserNotificationPermission());
+
   const [activeAlarm, setActiveAlarm] = useState<ActiveMedicationAlarm | null>(
     null
   );
@@ -116,9 +122,11 @@ export default function App() {
   const [lastTranscript, setLastTranscript] = useState('');
   const [lastReply, setLastReply] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+
   const [pendingVideoContactId, setPendingVideoContactId] = useState<
     string | null
   >(null);
+
   const [pendingEditMedicationId, setPendingEditMedicationId] = useState<
     string | null
   >(null);
@@ -132,6 +140,7 @@ export default function App() {
   }
 
   const resetAllUserState = useCallback(() => {
+    setAccountRole(null);
     setActiveView('home');
     setUserProfile(null);
     setDisplayName('Care Member');
@@ -157,36 +166,59 @@ export default function App() {
     clearLegacyBrowserCareStorage();
   }, []);
 
-  // Subscribe to Firebase Authentication state with strict state isolation on UID switch
+  // Firebase authentication listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       const prevUid = activeUidRef.current;
       const nextUid = nextUser?.uid ?? null;
+
       if (prevUid !== nextUid) {
         resetAllUserState();
         activeUidRef.current = nextUid;
       }
+
       setUser(nextUser);
       setAuthReady(true);
+
       if (!nextUser) {
+        setAccountRole(null);
+        requestedRoleRef.current = null;
         setDataLoading(false);
       }
     });
+
     return () => unsubscribe();
   }, [resetAllUserState]);
 
-  // Subscribe to isolated Firestore user collections
+  // Connect the account and subscribe to senior care data only
   useEffect(() => {
     if (!authReady || !user) return;
 
     let cancelled = false;
     let unsubscribeData: (() => void) | null = null;
+
     setDataLoading(true);
 
     async function connectUserStore(activeUser: User) {
       try {
-        await ensureUserAccount(activeUser);
+        const requestedRole = requestedRoleRef.current ?? 'senior';
+
+        const resolvedRole = await ensureUserAccount(
+          activeUser,
+          requestedRole
+        );
+
         if (cancelled) return;
+
+        setAccountRole(resolvedRole);
+        requestedRoleRef.current = null;
+
+        // Caregiver accounts do not subscribe to senior care data.
+        if (resolvedRole === 'caregiver') {
+          setDataLoading(false);
+          return;
+        }
+
         unsubscribeData = subscribeToUserCareData(
           activeUser.uid,
           activeUser.email || '',
@@ -202,6 +234,7 @@ export default function App() {
               setAccessibility(acc);
               setDisplayName(name);
             },
+
             onUserProfile: (profile) => setUserProfile(profile),
             onMedications: (meds) => setMedications(meds),
             onMedicationLogs: (logs) => setMedicationLogs(logs),
@@ -215,7 +248,9 @@ export default function App() {
       } catch (err) {
         if (!cancelled) {
           setDataLoading(false);
-          setFatalError(err instanceof Error ? err : new Error(String(err)));
+          setFatalError(
+            err instanceof Error ? err : new Error(String(err))
+          );
         }
       }
     }
@@ -224,19 +259,25 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      if (unsubscribeData) unsubscribeData();
+
+      if (unsubscribeData) {
+        unsubscribeData();
+      }
     };
   }, [authReady, user]);
 
   // Sync High Contrast & Text Size classes onto <html>
   useEffect(() => {
     const root = document.documentElement;
+
     if (accessibility.highContrast) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+
     root.classList.remove('text-large', 'text-xlarge');
+
     if (accessibility.textScale === 'large') {
       root.classList.add('text-large');
     } else if (accessibility.textScale === 'xlarge') {
@@ -247,11 +288,14 @@ export default function App() {
   const fireMedicationNotification = useCallback(
     (med: Medication, scheduledDate: string, scheduledTime: string) => {
       setActiveAlarm({ medication: med, scheduledDate, scheduledTime });
+
       playMedicationChime();
+
       speakText(
         `It's time for your scheduled medication: ${med.name}, ${med.dosage}. ${med.instructions}`,
         true
       );
+
       if (
         typeof window !== 'undefined' &&
         'Notification' in window &&
@@ -272,12 +316,20 @@ export default function App() {
     []
   );
 
-  // Real Scheduled Medication Alarm & Notification Engine (checks every 15s)
+  // Scheduled Medication Alarm & Notification Engine
   useEffect(() => {
-    if (!user || dataLoading || !remindersEnabled) return;
+    if (
+      !user ||
+      accountRole !== 'senior' ||
+      dataLoading ||
+      !remindersEnabled
+    ) {
+      return;
+    }
 
     const evaluateSchedule = () => {
       if (activeAlarm) return;
+
       const now = new Date();
       const todayKey = getLocalDateKey(now);
       const currentHHMM = getLocalTime24(now);
@@ -285,6 +337,7 @@ export default function App() {
       const currentTotalMin = curH * 60 + curM;
 
       const logMap = new Map<string, MedicationLog>();
+
       for (const log of medicationLogs) {
         if (log.scheduledDate === todayKey) {
           logMap.set(`${log.medicationId}::${log.scheduledTime}`, log);
@@ -299,15 +352,14 @@ export default function App() {
           const doseKey = `${med.id}::${todayKey}::${schedTime}`;
           const log = logMap.get(`${med.id}::${schedTime}`);
 
-          // Already taken or skipped today: avoid duplicate reminders
           if (log?.status === 'taken' || log?.status === 'skipped') {
             continue;
           }
 
-          // Snoozed dose: re-trigger when snoozedUntil arrives
           if (log?.status === 'snoozed' && log.snoozedUntil) {
             const snoozeTarget = Date.parse(log.snoozedUntil);
             const snoozeTriggerKey = `${doseKey}::snoozed::${log.snoozedUntil}`;
+
             if (
               Number.isFinite(snoozeTarget) &&
               Date.now() >= snoozeTarget &&
@@ -317,10 +369,10 @@ export default function App() {
               fireMedicationNotification(med, todayKey, schedTime);
               return;
             }
+
             continue;
           }
 
-          // Scheduled dose due within [scheduledTime, scheduledTime + 15 min]
           const [sH, sM] = schedTime.split(':').map(Number);
           const schedTotalMin = sH * 60 + sM;
           const diffMin = currentTotalMin - schedTotalMin;
@@ -339,9 +391,12 @@ export default function App() {
     };
 
     evaluateSchedule();
+
     const timer = window.setInterval(evaluateSchedule, 15000);
+
     return () => window.clearInterval(timer);
   }, [
+    accountRole,
     activeAlarm,
     dataLoading,
     fireMedicationNotification,
@@ -356,6 +411,7 @@ export default function App() {
       setNotificationPermission('unsupported');
       return;
     }
+
     try {
       const result = await Notification.requestPermission();
       setNotificationPermission(result);
@@ -364,16 +420,24 @@ export default function App() {
     }
   };
 
-  const handleSignIn = async () => {
+  // Google sign-in with selected account role
+  const handleSignIn = async (role: UserRole) => {
     setAuthError(null);
     setIsSigningIn(true);
+
+    requestedRoleRef.current = role;
+
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
+      requestedRoleRef.current = null;
+
       const msg =
-        error instanceof Error && error.message.includes('popup-closed-by-user')
+        error instanceof Error &&
+        error.message.includes('popup-closed-by-user')
           ? 'Sign-in window was closed before completing. Please tap Sign In with Google again.'
           : 'Unable to complete Google sign-in. Please allow pop-ups and try again.';
+
       setAuthError(msg);
     } finally {
       setIsSigningIn(false);
@@ -381,6 +445,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    requestedRoleRef.current = null;
     await signOut(auth);
     resetAllUserState();
   };
@@ -394,7 +459,9 @@ export default function App() {
   const handleUpdateAccessibility = useCallback(
     (next: Partial<AccessibilitySettings>) => {
       const merged = { ...accessibility, ...next };
+
       setAccessibility(merged);
+
       if (user) {
         runDbAction(() => updateAccessibilityInDb(user.uid, merged));
       }
@@ -405,7 +472,9 @@ export default function App() {
   const handleMarkDoseTaken = useCallback(
     (med: Medication, scheduledDate: string, scheduledTime: string) => {
       if (!user) return;
+
       speakText(`Marked ${med.name} as taken.`, accessibility.spokenFeedback);
+
       runDbAction(() =>
         upsertMedicationLogInDb(user.uid, {
           medication: med,
@@ -421,6 +490,7 @@ export default function App() {
   const handleUndoDoseLog = useCallback(
     (medicationId: string, scheduledDate: string, scheduledTime: string) => {
       if (!user) return;
+
       runDbAction(() =>
         removeMedicationLogInDb(
           user.uid,
@@ -439,6 +509,7 @@ export default function App() {
       alarm.scheduledDate,
       alarm.scheduledTime
     );
+
     setActiveAlarm(null);
   };
 
@@ -450,14 +521,18 @@ export default function App() {
       setActiveAlarm(null);
       return;
     }
+
     const snoozedUntil = new Date(
       Date.now() + minutes * 60 * 1000
     ).toISOString();
+
     speakText(
       `Okay, I will remind you again in ${minutes} minutes.`,
       accessibility.spokenFeedback
     );
+
     setActiveAlarm(null);
+
     runDbAction(() =>
       upsertMedicationLogInDb(user.uid, {
         medication: alarm.medication,
@@ -484,6 +559,7 @@ export default function App() {
     nextEnabled: boolean
   ) => {
     if (!user) return;
+
     runDbAction(() =>
       toggleMedicationReminderInDb(user.uid, medId, nextEnabled)
     );
@@ -496,17 +572,20 @@ export default function App() {
 
   const handleToggleGlobalReminders = (enabled: boolean) => {
     if (!user) return;
+
     setRemindersEnabled(enabled);
     runDbAction(() => updateRemindersEnabledInDb(user.uid, enabled));
   };
 
   const handleAddContact = (contact: Omit<EmergencyContact, 'id'>) => {
     if (!user) return;
+
     runDbAction(() => addEmergencyContactInDb(user.uid, contact, contacts));
   };
 
   const handleUpdateContact = (updated: EmergencyContact) => {
     if (!user) return;
+
     runDbAction(() => updateEmergencyContactInDb(user.uid, updated, contacts));
   };
 
@@ -532,8 +611,10 @@ export default function App() {
 
   const handleUpdateEmergencyNumber = async (num: string): Promise<void> => {
     if (!user) return;
+
     const prev = emergencyNumber;
     setEmergencyNumber(num);
+
     try {
       await updateEmergencyNumberInDb(user.uid, num);
     } catch (error) {
@@ -554,6 +635,7 @@ export default function App() {
 
   const handleToggleExerciseComplete = (id: string) => {
     if (!user) return;
+
     runDbAction(() =>
       toggleExerciseCompleteInDb(user.uid, id, completedExercises)
     );
@@ -572,8 +654,10 @@ export default function App() {
   const executeVoiceCommand = useCallback(
     async (transcript: string) => {
       setLastTranscript(transcript);
+
       const backendAction = await parseVoiceViaBackend(transcript, contacts);
       const action = backendAction ?? parseVoiceCommand(transcript);
+
       setLastReply(action.reply);
       speakText(action.reply, true);
 
@@ -582,32 +666,43 @@ export default function App() {
           setActiveView(action.view);
           setIsVoiceOpen(false);
           break;
+
         case 'help':
           setIsVoiceOpen(false);
           setIsHelpOpen(true);
           break;
+
         case 'exercise':
           setIsVoiceOpen(false);
           setIsExerciseOpen(true);
           break;
+
         case 'call_contact': {
           const explicitId =
             'contactId' in action && typeof action.contactId === 'string'
               ? action.contactId
               : null;
+
           const match =
             (explicitId && contacts.find((c) => c.id === explicitId)) ||
-            contacts.find((c) => c.name.toLowerCase().includes(action.query));
+            contacts.find((c) =>
+              c.name.toLowerCase().includes(action.query)
+            );
+
           if (match) {
             setIsVoiceOpen(false);
             handleStartVideoCall(match.id);
           }
+
           break;
         }
+
         case 'read_medications': {
-          const doses = getScheduledDosesForDate(medications, medicationLogs).filter(
-            (d) => !d.isTaken
-          );
+          const doses = getScheduledDosesForDate(
+            medications,
+            medicationLogs
+          ).filter((d) => !d.isTaken);
+
           const spoken =
             medications.length === 0
               ? 'You have not added any medications yet.'
@@ -620,22 +715,27 @@ export default function App() {
                         `${d.med.name} at ${formatTime12h(d.scheduledTime)}`
                     )
                     .join(', ');
+
           setLastReply(spoken);
           speakText(spoken, true);
           break;
         }
+
         case 'take_next_medication': {
           const next = getScheduledDosesForDate(
             medications,
             medicationLogs
           ).find((d) => !d.isTaken);
+
           if (next) {
             handleMarkDoseTaken(
               next.med,
               next.scheduledDate,
               next.scheduledTime
             );
+
             const msg = `Marked ${next.med.name} (${next.med.dosage}) as taken.`;
+
             setLastReply(msg);
             speakText(msg, true);
           } else {
@@ -643,22 +743,27 @@ export default function App() {
               medications.length === 0
                 ? 'You have no medications scheduled.'
                 : 'All medications for today are already marked as taken.';
+
             setLastReply(msg);
             speakText(msg, true);
           }
+
           break;
         }
+
         case 'toggle_contrast':
           handleUpdateAccessibility({
             highContrast: !accessibility.highContrast,
           });
           break;
+
         case 'increase_text':
           handleUpdateAccessibility({
             textScale:
               accessibility.textScale === 'standard' ? 'large' : 'xlarge',
           });
           break;
+
         default:
           break;
       }
@@ -682,14 +787,18 @@ export default function App() {
       } catch {
         // Ignore stop errors
       }
+
       recognitionRef.current = null;
     }
+
     setIsListening(false);
   }, []);
 
   const startListening = useCallback(() => {
     setVoiceError(null);
+
     const SpeechRec = getSpeechRecognitionConstructor();
+
     if (!SpeechRec) {
       setVoiceError(
         'Microphone voice recognition is not supported in this browser. You can tap any command below or type it.'
@@ -699,7 +808,9 @@ export default function App() {
 
     try {
       stopListening();
+
       const rec = new SpeechRec();
+
       rec.lang = 'en-US';
       rec.continuous = false;
       rec.interimResults = false;
@@ -707,14 +818,17 @@ export default function App() {
 
       rec.onresult = (event) => {
         const result = event.results[0]?.[0]?.transcript;
+
         if (result) {
           void executeVoiceCommand(result);
         }
+
         setIsListening(false);
       };
 
       rec.onerror = (event) => {
         setIsListening(false);
+
         if (event.error === 'not-allowed') {
           setVoiceError(
             'Microphone permission was denied. You can still tap any quick command below.'
@@ -735,6 +849,7 @@ export default function App() {
       setIsListening(true);
     } catch {
       setIsListening(false);
+
       setVoiceError(
         'Unable to start microphone. Tap any quick command below instead.'
       );
@@ -743,6 +858,7 @@ export default function App() {
 
   const handleOpenVoice = () => {
     setIsVoiceOpen(true);
+
     if (getSpeechRecognitionConstructor()) {
       startListening();
     }
@@ -766,15 +882,71 @@ export default function App() {
     );
   }
 
-  if (dataLoading) {
+  if (dataLoading || accountRole === null) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-950 dark:text-white flex items-center justify-center p-6">
         <div className="p-8 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 text-center space-y-2">
-          <p className="text-2xl font-extrabold">Loading your personal care space...</p>
+          <p className="text-2xl font-extrabold">
+            Loading your personal care space...
+          </p>
+
           <p className="text-base text-slate-600 dark:text-slate-300">
             Syncing account data for {user.email || 'your account'}.
           </p>
         </div>
+      </div>
+    );
+  }
+
+  // Separate caregiver landing page
+  if (accountRole === 'caregiver') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-950 dark:text-white">
+        <header className="flex items-center justify-between px-6 py-5 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h1 className="text-2xl font-extrabold">Kindred Care</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Caregiver space
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="px-5 py-3 rounded-xl font-bold bg-slate-200 dark:bg-slate-800 hover:opacity-80"
+          >
+            Sign Out
+          </button>
+        </header>
+
+        <main className="max-w-5xl mx-auto px-5 py-12">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-8 md:p-12">
+            <div className="w-16 h-16 rounded-2xl bg-teal-100 dark:bg-teal-900 flex items-center justify-center mb-6">
+              <span className="text-3xl">❤️</span>
+            </div>
+
+            <h2 className="text-3xl font-extrabold mb-3">
+              Welcome, Caregiver!
+            </h2>
+
+            <p className="text-slate-600 dark:text-slate-300 text-lg leading-relaxed">
+              Your caregiver account is ready. Soon, you will be able to
+              connect with senior profiles, monitor their care activities,
+              and support their daily wellbeing.
+            </p>
+
+            <div className="mt-8 p-6 rounded-2xl bg-slate-50 dark:bg-slate-800">
+              <h3 className="font-bold text-lg mb-2">
+                Senior profile connections
+              </h3>
+
+              <p className="text-slate-600 dark:text-slate-300">
+                The senior invitation and approval system is the next
+                feature to be implemented.
+              </p>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
@@ -856,7 +1028,9 @@ export default function App() {
               )
             }
             initialEditMedicationId={pendingEditMedicationId}
-            onClearInitialEditMedication={() => setPendingEditMedicationId(null)}
+            onClearInitialEditMedication={() =>
+              setPendingEditMedicationId(null)
+            }
           />
         )}
 
@@ -889,13 +1063,18 @@ export default function App() {
             onDeleteHospital={handleDeleteHospital}
           />
         )}
-      </main>
 
-      <ExerciseButton
-        onClick={() => setIsExerciseOpen(true)}
-        completedCount={completedExercises.length}
-      />
-      <InstantHelpButton onClick={() => setIsHelpOpen(true)} />
+        <div className="sticky bottom-4 z-40 flex justify-center mt-6 mb-4">
+          <ExerciseButton
+            onClick={() => setIsExerciseOpen(true)}
+            completedCount={completedExercises.length}
+          />
+
+          <InstantHelpButton
+            onClick={() => setIsHelpOpen(true)}
+          />
+        </div>
+      </main>
 
       <ExerciseModal
         isOpen={isExerciseOpen}
@@ -942,3 +1121,4 @@ export default function App() {
     </div>
   );
 }
+
