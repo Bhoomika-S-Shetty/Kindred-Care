@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   Unsubscribe,
   updateDoc,
   where,
@@ -342,6 +343,77 @@ const connectionCollection = (seniorId: string) =>
 const connectedSeniorsCollection = (caregiverId: string) =>
   collection(db, 'users', caregiverId, 'connectedSeniors');
 
+const CONNECTION_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRandomConnectionCode(): string {
+  const values = new Uint8Array(8);
+  crypto.getRandomValues(values);
+
+  return Array.from(values)
+    .map((value) => CONNECTION_CODE_CHARS[value % CONNECTION_CODE_CHARS.length])
+    .join('');
+}
+
+/**
+ * Senior generates a one-time caregiver connection code.
+ * The code expires after 24 hours.
+ */
+export async function generateCaregiverConnectionCode(
+  seniorId: string
+): Promise<string> {
+  const seniorRef = doc(db, 'users', seniorId);
+  const seniorSnap = await getDoc(seniorRef);
+
+  if (!seniorSnap.exists() || seniorSnap.data().role !== 'senior') {
+    throw new Error('Only Senior accounts can generate connection codes.');
+  }
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateRandomConnectionCode();
+    const codeRef = doc(db, 'connectionCodes', code);
+
+    try {
+      const created = await runTransaction(db, async (transaction) => {
+        const existingCode = await transaction.get(codeRef);
+
+        if (existingCode.exists()) {
+          return false;
+        }
+
+        transaction.set(codeRef, {
+
+          seniorId,
+          seniorName: sanitizeRequiredString(
+    seniorSnap.data().displayName,
+    120,
+    'Senior'
+  ),
+  seniorEmail: sanitizeString(seniorSnap.data().email, 160),
+          used: false,
+          expiresAt: Timestamp.fromDate(
+            new Date(Date.now() + 24 * 60 * 60 * 1000)
+          ),
+          createdAt: serverTimestamp(),
+        });
+
+        return true;
+      });
+
+      if (created) return code;
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.CREATE,
+        `connectionCodes/${code}`
+      );
+      throw error;
+    }
+  }
+
+  throw new Error('Could not generate a connection code. Please try again.');
+}
+
+
 function mapConnection(
   id: string,
   data: Record<string, unknown>
@@ -374,17 +446,23 @@ function mapConnection(
 /**
  * A caregiver sends a request to a senior using the senior's Firebase UID.
  */
+
+/**
+ * Caregiver submits a Senior's one-time connection code.
+ * This creates a pending request; it does not grant access.
+ */
 export async function sendCaregiverRequest(
   caregiver: User,
-  seniorId: string
+  enteredCode: string
 ): Promise<void> {
-  const cleanSeniorId = sanitizeString(seniorId, 128);
+  const code = sanitizeString(enteredCode, 8).toUpperCase();
 
-  if (!cleanSeniorId || cleanSeniorId === caregiver.uid) {
-    throw new Error('Please enter a valid senior user ID.');
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) {
+    throw new Error('Please enter a valid 8-character connection code.');
   }
 
   const caregiverRef = doc(db, 'users', caregiver.uid);
+  const codeRef = doc(db, 'connectionCodes', code);
   const caregiverSnap = await getDoc(caregiverRef);
 
   if (
@@ -394,64 +472,102 @@ export async function sendCaregiverRequest(
     throw new Error('Only caregiver accounts can send requests.');
   }
 
-  const requestRef = doc(
-    db,
-    'users',
-    cleanSeniorId,
-    'caregiverConnections',
-    caregiver.uid
-  );
-
   try {
     await runTransaction(db, async (transaction) => {
-      const existing = await transaction.get(requestRef);
+      const codeSnap = await transaction.get(codeRef);
 
-      if (existing.exists()) {
+      if (!codeSnap.exists()) {
+        throw new Error('Connection code not found. Please check it.');
+      }
+
+      const codeData = codeSnap.data();
+      const seniorId = sanitizeString(codeData.seniorId, 128);
+
+      if (!seniorId || seniorId === caregiver.uid) {
+        throw new Error('This connection code is invalid.');
+      }
+
+      if (codeData.used === true) {
+        throw new Error('This connection code has already been used.');
+      }
+
+      if (
+        !codeData.expiresAt ||
+        typeof codeData.expiresAt.toMillis !== 'function' ||
+        codeData.expiresAt.toMillis() <= Date.now()
+      ) {
+        throw new Error('This connection code has expired.');
+      }
+
+      const requestRef = doc(
+  db,
+  'users',
+  seniorId,
+  'caregiverConnections',
+  caregiver.uid
+);
+
+const existingRequest = await transaction.get(requestRef);
+
+
+      if (existingRequest.exists()) {
         throw new Error(
-          'A request or previous connection already exists. Ask the senior to remove the old request before trying again.'
+          'A request or previous connection already exists.'
         );
       }
 
       transaction.set(requestRef, {
-        seniorId: cleanSeniorId,
-        caregiverId: caregiver.uid,
-        seniorName: 'Senior',
-        seniorEmail: '',
-        caregiverName: sanitizeRequiredString(
-          caregiver.displayName,
-          120,
-          'Caregiver'
-        ),
-        caregiverEmail: sanitizeString(caregiver.email, 160),
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+  seniorId,
+  caregiverId: caregiver.uid,
+  seniorName: sanitizeRequiredString(
+    codeData.seniorName,
+    120,
+    'Senior'
+  ),
+  seniorEmail: sanitizeString(codeData.seniorEmail, 160),
+  caregiverName: sanitizeRequiredString(
+    caregiver.displayName,
+    120,
+    'Caregiver'
+  ),
+  caregiverEmail: sanitizeString(caregiver.email, 160),
+  connectionCode: code,
+  status: 'pending',
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+      transaction.update(codeRef, {
+        used: true,
+        usedBy: caregiver.uid,
+        usedAt: serverTimestamp(),
       });
     });
   } catch (error) {
     handleFirestoreError(
       error,
-      OperationType.CREATE,
-      `users/${cleanSeniorId}/caregiverConnections/${caregiver.uid}`
+      OperationType.WRITE,
+      `connectionCodes/${code}`
     );
     throw error;
   }
 }
 
+
 /**
  * Senior listens for incoming caregiver requests.
  */
-export function subscribeToCaregiverRequests(
-  seniorId: string,
-  callback: (requests: CaregiverConnection[]) => void
-): Unsubscribe {
-  const requestsQuery = query(
-    connectionCollection(seniorId),
-    where('status', '==', 'pending')
-  );
 
+/**
+ * Senior listens to all caregiver connections.
+ * Includes pending, approved, rejected and revoked records.
+ */
+export function subscribeToSeniorCaregiverConnections(
+  seniorId: string,
+  callback: (connections: CaregiverConnection[]) => void
+): Unsubscribe {
   return onSnapshot(
-    requestsQuery,
+    connectionCollection(seniorId),
     (snapshot) => {
       callback(
         snapshot.docs.map((item) =>
@@ -467,6 +583,7 @@ export function subscribeToCaregiverRequests(
       )
   );
 }
+
 
 /**
  * Senior approves or rejects a caregiver request.
@@ -618,14 +735,14 @@ export async function revokeCaregiverAccess(
         updatedAt: serverTimestamp(),
       });
 
-    if (!mirrorSnap.exists()) {
-  throw new Error('The caregiver connection record is missing.');
-}
+          if (!mirrorSnap.exists()) {
+        throw new Error('The caregiver connection record is missing.');
+      }
 
-transaction.update(mirrorRef, {
-  status: 'revoked',
-  updatedAt: serverTimestamp(),
-});
+      transaction.update(mirrorRef, {
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(
@@ -655,6 +772,18 @@ export interface CareStoreCallbacks {
   onAiGuidance: (guidance: PersonalizedAiGuidance | null) => void;
   onInitialLoadComplete: () => void;
 }
+
+export interface CaregiverSeniorCareCallbacks {
+  onUserProfile: (profile: UserProfile | null) => void;
+  onMedications: (meds: Medication[]) => void;
+  onMedicationLogs: (logs: MedicationLog[]) => void;
+  onContacts: (contacts: EmergencyContact[]) => void;
+  onHospitals: (hospitals: HospitalFacility[]) => void;
+  onCompletedExercises: (ids: string[]) => void;
+  onAiGuidance: (guidance: PersonalizedAiGuidance | null) => void;
+  onInitialLoadComplete: () => void;
+}
+
 
 export function subscribeToUserCareData(
   userId: string,
@@ -1041,6 +1170,312 @@ export function subscribeToUserCareData(
 
   return () => {
     unsubUser();
+    unsubProfile();
+    unsubMeds();
+    unsubLogs();
+    unsubContacts();
+    unsubHospitals();
+    unsubProgress();
+    unsubAi();
+  };
+}
+
+export function subscribeToSeniorCareDataForCaregiver(
+  seniorId: string,
+  seniorEmail: string,
+  callbacks: CaregiverSeniorCareCallbacks
+): Unsubscribe {
+  const loaded = {
+    profile: false,
+    meds: false,
+    logs: false,
+    contacts: false,
+    hospitals: false,
+    progress: false,
+    ai: false,
+  };
+
+  let initialLoadCompleted = false;
+
+  const checkDone = () => {
+    if (
+      !initialLoadCompleted &&
+      Object.values(loaded).every(Boolean)
+    ) {
+      initialLoadCompleted = true;
+      callbacks.onInitialLoadComplete();
+    }
+  };
+
+  const profilePath = `users/${seniorId}/userProfiles/primary`;
+
+  const unsubProfile = onSnapshot(
+    doc(db, 'users', seniorId, 'userProfiles', 'primary'),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+
+        callbacks.onUserProfile({
+          fullName: sanitizeString(d.fullName, 120),
+          age: sanitizeString(d.age, 12),
+          dateOfBirth: sanitizeString(d.dateOfBirth, 40),
+          gender: sanitizeString(d.gender, 40),
+          email: sanitizeString(d.email, 160, seniorEmail),
+          bloodGroup: sanitizeString(d.bloodGroup, 40),
+          allergies: sanitizeString(d.allergies, 400),
+          medicalConditions: sanitizeString(d.medicalConditions, 500),
+          currentConcerns: sanitizeString(d.currentConcerns, 400),
+          mobilityLimitations: sanitizeString(d.mobilityLimitations, 300),
+          dietaryRestrictions: sanitizeString(d.dietaryRestrictions, 300),
+          height: sanitizeString(d.height, 40),
+          weight: sanitizeString(d.weight, 40),
+          doctorName: sanitizeString(d.doctorName, 120),
+          doctorContact: sanitizeString(d.doctorContact, 40),
+          homeAddress: sanitizeString(d.homeAddress, 300),
+          activityLevel: VALID_ACTIVITY_LEVELS.includes(d.activityLevel)
+            ? (d.activityLevel as ActivityLevel)
+            : 'Light',
+          wellnessGoals: sanitizeString(d.wellnessGoals, 300),
+          isCompleted: Boolean(d.isCompleted),
+        });
+      } else {
+        callbacks.onUserProfile(null);
+      }
+
+      loaded.profile = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.GET, profilePath)
+  );
+
+  const medsPath = `users/${seniorId}/medications`;
+
+  const unsubMeds = onSnapshot(
+    query(
+      collection(db, 'users', seniorId, 'medications'),
+      where('ownerId', '==', seniorId)
+    ),
+    (snap) => {
+      const meds: Medication[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 120),
+          dosage: sanitizeString(d.dosage, 120),
+          instructions: sanitizeString(d.instructions, 300),
+          startDate: sanitizeString(d.startDate, 20),
+          endDate: sanitizeString(d.endDate, 20),
+          times: sanitizeTimesArray(d.times),
+          frequency: VALID_FREQUENCIES.includes(d.frequency)
+            ? (d.frequency as MedicationFrequency)
+            : 'Once Daily',
+          specificDays: sanitizeSpecificDays(d.specificDays),
+          notes: sanitizeString(d.notes, 400),
+          remindersEnabled:
+            typeof d.remindersEnabled === 'boolean'
+              ? d.remindersEnabled
+              : true,
+        };
+      });
+
+      callbacks.onMedications(meds);
+      loaded.meds = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, medsPath)
+  );
+
+  const logsPath = `users/${seniorId}/medicationLogs`;
+
+  const unsubLogs = onSnapshot(
+    query(
+      collection(db, 'users', seniorId, 'medicationLogs'),
+      where('ownerId', '==', seniorId)
+    ),
+    (snap) => {
+      const logs: MedicationLog[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+
+        return {
+          id: docSnap.id,
+          medicationId: sanitizeString(d.medicationId, 128),
+          medicationName: sanitizeString(d.medicationName, 120),
+          dosage: sanitizeString(d.dosage, 120),
+          scheduledDate: sanitizeString(d.scheduledDate, 20),
+          scheduledTime: sanitizeTime24h(d.scheduledTime),
+          status: (
+            ['taken', 'snoozed', 'skipped'].includes(String(d.status))
+              ? d.status
+              : 'taken'
+          ) as MedicationLogStatus,
+          snoozedUntil: sanitizeString(d.snoozedUntil, 40),
+          actionAt: sanitizeString(d.actionAt, 60),
+        };
+      });
+
+      callbacks.onMedicationLogs(logs);
+      loaded.logs = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, logsPath)
+  );
+
+  const contactsPath = `users/${seniorId}/emergencyContacts`;
+
+  const unsubContacts = onSnapshot(
+    query(
+      collection(db, 'users', seniorId, 'emergencyContacts'),
+      where('ownerId', '==', seniorId)
+    ),
+    (snap) => {
+      const contacts: EmergencyContact[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 120),
+          relationship: sanitizeString(d.relationship, 120),
+          phone: sanitizeString(d.phone, 40),
+          altPhone: sanitizeString(d.altPhone, 40),
+          notes: sanitizeString(d.notes, 300),
+          isPrimaryEmergency: Boolean(d.isPrimaryEmergency),
+          supportsVideoCall: Boolean(d.supportsVideoCall),
+          avatarVariant: VALID_AVATARS.includes(d.avatarVariant)
+            ? d.avatarVariant
+            : 'caregiver',
+        };
+      });
+
+      callbacks.onContacts(contacts);
+      loaded.contacts = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, contactsPath)
+  );
+
+  const hospitalsPath = `users/${seniorId}/hospitals`;
+
+  const unsubHospitals = onSnapshot(
+    query(
+      collection(db, 'users', seniorId, 'hospitals'),
+      where('ownerId', '==', seniorId)
+    ),
+    (snap) => {
+      const hospitals: HospitalFacility[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+
+        return {
+          id: docSnap.id,
+          name: sanitizeString(d.name, 150),
+          doctorName: sanitizeString(d.doctorName, 120),
+          department: sanitizeString(d.department, 120),
+          category: VALID_CATEGORIES.includes(d.category)
+            ? (d.category as FacilityCategory)
+            : 'Hospital',
+          address: sanitizeString(d.address, 300),
+          phone: sanitizeString(d.phone, 40),
+          appointmentDate: sanitizeString(d.appointmentDate, 40),
+          notes: sanitizeString(d.notes, 400),
+        };
+      });
+
+      callbacks.onHospitals(hospitals);
+      loaded.hospitals = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, hospitalsPath)
+  );
+
+  const dateKey = getLocalDateKey();
+  const progressPath = `users/${seniorId}/dailyProgress/${dateKey}`;
+
+  const unsubProgress = onSnapshot(
+    doc(db, 'users', seniorId, 'dailyProgress', dateKey),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+
+        callbacks.onCompletedExercises(
+          Array.isArray(d.completedExerciseIds)
+            ? d.completedExerciseIds.map(String)
+            : []
+        );
+      } else {
+        callbacks.onCompletedExercises([]);
+      }
+
+      loaded.progress = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.GET, progressPath)
+  );
+
+  const aiPath = `users/${seniorId}/exerciseRecommendations/latest`;
+
+  const unsubAi = onSnapshot(
+    doc(db, 'users', seniorId, 'exerciseRecommendations', 'latest'),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+
+        callbacks.onAiGuidance({
+          wellnessSummary: sanitizeString(d.wellnessSummary, 2000),
+
+          exerciseAdaptations: Array.isArray(d.exerciseAdaptations)
+            ? d.exerciseAdaptations.map(
+                (item: Record<string, unknown>) => ({
+                  exerciseId: sanitizeString(item?.exerciseId, 80),
+                  suitabilityNote: sanitizeString(item?.suitabilityNote, 400),
+                  easierAlternative: sanitizeString(item?.easierAlternative, 400),
+                })
+              )
+            : [],
+
+          foodGuidanceSummary: sanitizeString(d.foodGuidanceSummary, 2000),
+
+          allergyWarnings: Array.isArray(d.allergyWarnings)
+            ? d.allergyWarnings
+                .map((w) => sanitizeString(w, 300))
+                .filter(Boolean)
+            : [],
+
+          safeFoodIdeas: Array.isArray(d.safeFoodIdeas)
+            ? d.safeFoodIdeas.map(
+                (f: Record<string, unknown>) => ({
+                  title: sanitizeString(f?.title, 140),
+                  whySuitable: sanitizeString(f?.whySuitable, 400),
+                })
+              )
+            : [],
+
+          doctorQuestions: Array.isArray(d.doctorQuestions)
+            ? d.doctorQuestions
+                .map((q) => sanitizeString(q, 300))
+                .filter(Boolean)
+            : [],
+
+          disclaimer: sanitizeString(d.disclaimer, 600),
+          generatedAt: sanitizeString(d.generatedAt, 60),
+        });
+      } else {
+        callbacks.onAiGuidance(null);
+      }
+
+      loaded.ai = true;
+      checkDone();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.GET, aiPath)
+  );
+
+  return () => {
     unsubProfile();
     unsubMeds();
     unsubLogs();

@@ -1,3 +1,4 @@
+import type { CaregiverConnection } from '../services/careStore';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Apple,
@@ -67,6 +68,14 @@ interface HomeDashboardProps {
   onDeleteContact: (id: string) => void;
   onUpdateEmergencyNumber: (num: string) => Promise<void> | void;
   onEditMedication?: (med: Medication) => void;
+  caregiverConnections: CaregiverConnection[];
+  connectionError: string | null;
+  onRespondToCaregiver: (
+    caregiverId: string,
+    decision: 'approved' | 'rejected'
+  ) => Promise<void>;
+  onRevokeCaregiver: (caregiverId: string) => Promise<void>;
+    onGenerateConnectionCode: () => Promise<string>;
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
@@ -90,8 +99,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onAddContact,
   onUpdateContact,
   onDeleteContact,
-  onUpdateEmergencyNumber,
+    onUpdateEmergencyNumber,
   onEditMedication,
+  caregiverConnections,
+  connectionError,
+  onRespondToCaregiver,
+  onRevokeCaregiver,
+    onGenerateConnectionCode,
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [callToast, setCallToast] = useState<string | null>(null);
@@ -104,6 +118,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [showEditEmergencyNum, setShowEditEmergencyNum] = useState(false);
   const [draftEmergencyNum, setDraftEmergencyNum] = useState(emergencyNumber);
   const [isSavingEmergencyNum, setIsSavingEmergencyNum] = useState(false);
+    const [connectionCode, setConnectionCode] = useState<string | null>(null);
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const [emergencyNumError, setEmergencyNumError] = useState<string | null>(
     null
   );
@@ -142,6 +159,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const nextDose = dueDoses[0];
 
   const firstSavedHospital = hospitals[0];
+    const pendingCaregiverRequests = caregiverConnections.filter(
+    (connection) => connection.status === 'pending'
+  );
+
+  const approvedCaregivers = caregiverConnections.filter(
+    (connection) => connection.status === 'approved'
+  );
   const sortedContacts = useMemo(
     () =>
       [...contacts].sort((a, b) =>
@@ -265,6 +289,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       );
     } finally {
       setIsSavingEmergencyNum(false);
+    }
+  };
+    const handleGenerateConnectionCode = async () => {
+    setIsGeneratingCode(true);
+    setCodeError(null);
+
+    try {
+      const code = await onGenerateConnectionCode();
+      setConnectionCode(code);
+    } catch (error) {
+      setCodeError(
+        error instanceof Error
+          ? error.message
+          : 'Could not generate a connection code. Please try again.'
+      );
+    } finally {
+      setIsGeneratingCode(false);
     }
   };
 
@@ -414,6 +455,192 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </button>
           </div>
         )}
+      </section>
+
+      {/* Section 2: Caregiver Connections */}
+      <section aria-label="Caregiver Connections">
+        <div className="p-6 md:p-8 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 space-y-5">
+          <div>
+            <h2 className="text-2xl font-extrabold">
+              Caregiver Connections
+            </h2>
+            <p className="text-base text-slate-700 dark:text-slate-300 mt-1">
+              Review caregiver requests and manage who can access your care information.
+            </p>
+          </div>
+
+          {connectionError && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-red-50 dark:bg-red-950 border border-red-500 text-red-800 dark:text-red-200 font-semibold"
+            >
+              {connectionError}
+            </div>
+          )}
+          {/* Generate Connection Code */}
+<div className="rounded-xl border border-blue-200 bg-blue-50 p-4 space-y-3">
+  <div>
+    <h3 className="font-semibold text-gray-900">
+      Connect with a Caregiver
+    </h3>
+    <p className="text-sm text-gray-600 mt-1">
+      Generate a one-time code and share it with your caregiver.
+      The code expires after 24 hours.
+    </p>
+  </div>
+
+  <button
+    type="button"
+    onClick={() => void handleGenerateConnectionCode()}
+    disabled={isGeneratingCode}
+    className="rounded-lg bg-blue-600 px-4 py-2 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
+  >
+    {isGeneratingCode ? 'Generating...' : 'Generate Connection Code'}
+  </button>
+
+  {codeError && (
+    <p className="text-sm text-red-600" role="alert">
+      {codeError}
+    </p>
+  )}
+
+  {connectionCode && (
+    <div className="rounded-lg bg-white border p-3 space-y-2">
+      <p className="text-sm text-gray-600">
+        Share this code with your caregiver:
+      </p>
+
+      <p className="text-2xl font-bold tracking-widest text-blue-700">
+        {connectionCode}
+      </p>
+
+      <button
+        type="button"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(connectionCode);
+            alert('Connection code copied!');
+          } catch {
+            alert('Could not copy the code. Please copy it manually.');
+          }
+        }}
+        className="rounded-lg border border-blue-600 px-4 py-2 text-blue-700 hover:bg-blue-50"
+      >
+        Copy Code
+      </button>
+
+      <p className="text-xs text-gray-500">
+        This code can only be used once and is valid for 24 hours.
+      </p>
+    </div>
+  )}
+</div>
+
+          {/* Pending Requests */}
+          <div className="space-y-3">
+            <h3 className="text-lg font-extrabold">
+              Pending Requests ({pendingCaregiverRequests.length})
+            </h3>
+
+            {pendingCaregiverRequests.length === 0 ? (
+              <p className="text-base text-slate-600 dark:text-slate-300">
+                No pending caregiver requests.
+              </p>
+            ) : (
+              pendingCaregiverRequests.map((connection) => (
+                <div
+                  key={connection.caregiverId}
+                  className="p-4 rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div>
+                    <h4 className="font-extrabold text-lg">
+                      {connection.caregiverName || 'Caregiver'}
+                    </h4>
+                    <p className="text-sm text-slate-700 dark:text-slate-300">
+                      {connection.caregiverEmail || 'Email unavailable'}
+                    </p>
+                    <p className="text-sm font-bold text-amber-800 dark:text-amber-300 mt-1">
+                      Waiting for your approval
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRespondToCaregiver(connection.caregiverId, 'approved')
+                      }
+                      className="min-h-[46px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+                    >
+                      Approve
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRespondToCaregiver(connection.caregiverId, 'rejected')
+                      }
+                      className="min-h-[46px] px-5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="border-t border-slate-200 dark:border-slate-700 pt-5 space-y-3">
+            <h3 className="text-lg font-extrabold">
+              Approved Caregivers ({approvedCaregivers.length})
+            </h3>
+
+            {approvedCaregivers.length === 0 ? (
+              <p className="text-base text-slate-600 dark:text-slate-300">
+                No caregivers have been approved yet.
+              </p>
+            ) : (
+              approvedCaregivers.map((connection) => (
+                <div
+                  key={connection.caregiverId}
+                  className="p-4 rounded-xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div>
+                    <h4 className="font-extrabold text-lg">
+                      {connection.caregiverName || 'Caregiver'}
+                    </h4>
+                    <p className="text-sm text-slate-700 dark:text-slate-300">
+                      {connection.caregiverEmail || 'Email unavailable'}
+                    </p>
+                    <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300 mt-1">
+                      Approved access
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Are you sure you want to revoke access for ${connection.caregiverName || 'this caregiver'}?`
+                        )
+                      ) {
+                        void onRevokeCaregiver(connection.caregiverId);
+                      }
+                    }}
+                    className="min-h-[46px] px-5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer"
+                  >
+                    Revoke Access
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            You remain in control. You can reject requests or revoke an approved caregiver's access at any time.
+          </p>
+        </div>
       </section>
 
       {/* Section 2: My Medications & Medication Reminders */}

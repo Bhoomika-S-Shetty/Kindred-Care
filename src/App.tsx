@@ -18,6 +18,7 @@ import {
   deleteMedicationInDb,
   deleteUserProfileInDb,
   ensureUserAccount,
+   generateCaregiverConnectionCode,
   removeMedicationLogInDb,
   savePersonalizedGuidanceInDb,
   saveUserProfileInDb,
@@ -32,6 +33,10 @@ import {
   updateRemindersEnabledInDb,
   upsertMedicationLogInDb,
   UserRole,
+    respondToCaregiverRequest,
+  revokeCaregiverAccess,
+  subscribeToSeniorCaregiverConnections,
+  subscribeToSeniorCareDataForCaregiver,
 } from './services/careStore';
 import { parseVoiceViaBackend } from './services/backendApi';
 import {
@@ -73,7 +78,12 @@ import { VoiceAssistantModal } from './components/VoiceAssistantModal';
 import { ExerciseButton } from './components/ExerciseButton';
 import { ExerciseModal } from './components/ExerciseModal';
 import { MedicationAlarmModal } from './components/MedicationAlarmModal';
-
+import {
+  sendCaregiverRequest,
+  subscribeToConnectedSeniors,
+  CaregiverConnection,
+} from './services/careStore';
+import { CaregiverDashboard } from './components/CaregiverDashboard';
 function getBrowserNotificationPermission(): NotificationPermission | 'unsupported' {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
@@ -103,6 +113,21 @@ export default function App() {
   const [hospitals, setHospitals] = useState<HospitalFacility[]>([]);
   const [completedExercises, setCompletedExercises] = useState<string[]>([]);
   const [aiGuidance, setAiGuidance] = useState<PersonalizedAiGuidance | null>(null);
+  const [connectedSeniors, setConnectedSeniors] = useState<CaregiverConnection[]>([]);
+    const [seniorConnections, setSeniorConnections] = useState<CaregiverConnection[]>([]);
+    const [caregiverSeniorData, setCaregiverSeniorData] = useState<
+  Record<string, {
+    userProfile: UserProfile | null;
+    medications: Medication[];
+    medicationLogs: MedicationLog[];
+    contacts: EmergencyContact[];
+    hospitals: HospitalFacility[];
+    completedExercises: string[];
+    aiGuidance: PersonalizedAiGuidance | null;
+    loading: boolean;
+  }>
+>({});
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [accessibility, setAccessibility] = useState<AccessibilitySettings>(
     DEFAULT_ACCESSIBILITY
   );
@@ -164,6 +189,9 @@ export default function App() {
     setPendingEditMedicationId(null);
     triggeredDoseKeysRef.current.clear();
     clearLegacyBrowserCareStorage();
+        setConnectedSeniors([]);
+    setSeniorConnections([]);
+    setConnectionError(null);
   }, []);
 
   // Firebase authentication listener
@@ -265,6 +293,106 @@ export default function App() {
       }
     };
   }, [authReady, user]);
+  useEffect(() => {
+  if (!user || accountRole !== 'caregiver') {
+    setConnectedSeniors([]);
+    return;
+  }
+
+  return subscribeToConnectedSeniors(user.uid, (connections) => {
+    setConnectedSeniors(connections);
+  });
+}, [user, accountRole]);
+useEffect(() => {
+  if (!user || accountRole !== 'caregiver' || connectedSeniors.length === 0) {
+    setCaregiverSeniorData({});
+    return;
+  }
+
+  let active = true;
+
+  const initialData = {
+    userProfile: null,
+    medications: [],
+    medicationLogs: [],
+    contacts: [],
+    hospitals: [],
+    completedExercises: [],
+    aiGuidance: null,
+    loading: true,
+  };
+
+  const updateSenior = (
+    seniorId: string,
+    patch: Partial<typeof initialData>
+  ) => {
+    if (!active) return;
+
+    setCaregiverSeniorData((prev) => ({
+      ...prev,
+      [seniorId]: {
+        ...(prev[seniorId] ?? initialData),
+        ...patch,
+      },
+    }));
+  };
+
+  const unsubscribers = connectedSeniors.map((connection) => {
+    const seniorId = connection.seniorId;
+
+    updateSenior(seniorId, initialData);
+
+    return subscribeToSeniorCareDataForCaregiver(
+      seniorId,
+      connection.seniorEmail,
+      {
+        onUserProfile: (value) =>
+          updateSenior(seniorId, { userProfile: value }),
+
+        onMedications: (value) =>
+          updateSenior(seniorId, { medications: value }),
+
+        onMedicationLogs: (value) =>
+          updateSenior(seniorId, { medicationLogs: value }),
+
+        onContacts: (value) =>
+          updateSenior(seniorId, { contacts: value }),
+
+        onHospitals: (value) =>
+          updateSenior(seniorId, { hospitals: value }),
+
+        onCompletedExercises: (value) =>
+          updateSenior(seniorId, { completedExercises: value }),
+
+        onAiGuidance: (value) =>
+          updateSenior(seniorId, { aiGuidance: value }),
+
+        onInitialLoadComplete: () =>
+          updateSenior(seniorId, { loading: false }),
+      }
+    );
+  });
+
+  return () => {
+    active = false;
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+  };
+}, [user, accountRole, connectedSeniors]);
+// Senior listens for all caregiver connection statuses.
+useEffect(() => {
+  if (!user || accountRole !== 'senior') {
+    setSeniorConnections([]);
+    return;
+  }
+
+  return subscribeToSeniorCaregiverConnections(
+    user.uid,
+    (connections) => {
+      setSeniorConnections(connections);
+      setConnectionError(null);
+    }
+  );
+}, [user, accountRole]);
 
   // Sync High Contrast & Text Size classes onto <html>
   useEffect(() => {
@@ -468,6 +596,53 @@ export default function App() {
     },
     [accessibility, runDbAction, user]
   );
+  const handleSendCaregiverRequest = async (seniorId: string) => {
+  if (!user) return;
+  await sendCaregiverRequest(user, seniorId);
+};
+const handleGenerateConnectionCode = async (): Promise<string> => {
+  if (!user) {
+    throw new Error('Please sign in again to generate a code.');
+  }
+
+  return await generateCaregiverConnectionCode(user.uid);
+};
+  const handleRespondToCaregiver = async (
+    caregiverId: string,
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!user) return;
+
+    try {
+      setConnectionError(null);
+      await respondToCaregiverRequest(
+        user.uid,
+        caregiverId,
+        decision
+      );
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to update caregiver request.'
+      );
+    }
+  };
+
+  const handleRevokeCaregiver = async (caregiverId: string) => {
+    if (!user) return;
+
+    try {
+      setConnectionError(null);
+      await revokeCaregiverAccess(user.uid, caregiverId);
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to revoke caregiver access.'
+      );
+    }
+  };
 
   const handleMarkDoseTaken = useCallback(
     (med: Medication, scheduledDate: string, scheduledTime: string) => {
@@ -899,57 +1074,19 @@ export default function App() {
   }
 
   // Separate caregiver landing page
-  if (accountRole === 'caregiver') {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-950 dark:text-white">
-        <header className="flex items-center justify-between px-6 py-5 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h1 className="text-2xl font-extrabold">Kindred Care</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Caregiver space
-            </p>
-          </div>
+if (accountRole === 'caregiver') {
+  return (
+    <CaregiverDashboard
+      userName={user.displayName || 'Caregiver'}
+      userEmail={user.email || ''}
+      connections={connectedSeniors}
+      seniorData={caregiverSeniorData}
+      onSendRequest={handleSendCaregiverRequest}
+      onSignOut={handleSignOut}
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="px-5 py-3 rounded-xl font-bold bg-slate-200 dark:bg-slate-800 hover:opacity-80"
-          >
-            Sign Out
-          </button>
-        </header>
-
-        <main className="max-w-5xl mx-auto px-5 py-12">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-8 md:p-12">
-            <div className="w-16 h-16 rounded-2xl bg-teal-100 dark:bg-teal-900 flex items-center justify-center mb-6">
-              <span className="text-3xl">❤️</span>
-            </div>
-
-            <h2 className="text-3xl font-extrabold mb-3">
-              Welcome, Caregiver!
-            </h2>
-
-            <p className="text-slate-600 dark:text-slate-300 text-lg leading-relaxed">
-              Your caregiver account is ready. Soon, you will be able to
-              connect with senior profiles, monitor their care activities,
-              and support their daily wellbeing.
-            </p>
-
-            <div className="mt-8 p-6 rounded-2xl bg-slate-50 dark:bg-slate-800">
-              <h3 className="font-bold text-lg mb-2">
-                Senior profile connections
-              </h3>
-
-              <p className="text-slate-600 dark:text-slate-300">
-                The senior invitation and approval system is the next
-                feature to be implemented.
-              </p>
-            </div>
-          </div>
-        </main>
-      </div>
-    );
-  }
+    />
+  );
+}
 
   const nearestHospital = hospitals[0];
 
@@ -986,6 +1123,11 @@ export default function App() {
             onAddContact={handleAddContact}
             onUpdateContact={handleUpdateContact}
             onDeleteContact={handleDeleteContact}
+            caregiverConnections={seniorConnections}
+            connectionError={connectionError}
+            onRespondToCaregiver={handleRespondToCaregiver}
+onRevokeCaregiver={handleRevokeCaregiver}
+onGenerateConnectionCode={handleGenerateConnectionCode}
             onUpdateEmergencyNumber={handleUpdateEmergencyNumber}
             onEditMedication={(med) => {
               setPendingEditMedicationId(med.id);
