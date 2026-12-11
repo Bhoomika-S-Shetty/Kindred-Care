@@ -310,16 +310,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   };
 
   return (
-    <div className="space-y-8">
+    <div
+  className="space-y-6 max-w-[1600px] mx-auto"
+  data-text-scale={accessibility.textScale}
+>
       {/* Greeting + Live Date/Time + Accessibility Strip */}
       <section aria-label="Welcome and Display Controls">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-slate-200 dark:border-slate-700">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-700">
           <div>
-            <p className="text-base font-bold text-slate-600 dark:text-slate-300">
+            <p className="text-sm md:text-base text-slate-500 dark:text-slate-400 mt-2">
               {formattedDate} <span aria-hidden="true">·</span>{' '}
               <span className="font-mono-nums">{formattedClock}</span>
             </p>
-            <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white mt-1 text-balance">
+            <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
               {greeting}, {greetingName}
             </h1>
           </div>
@@ -353,7 +356,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </button>
 
             <div
-              className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
+              className="flex items-center gap-1.5 p-2 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm"
               role="group"
               aria-label="Text size"
             >
@@ -365,6 +368,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       ? 'A+'
                       : 'A++';
                 const active = accessibility.textScale === scale;
+                const sizeClass =
+  scale === 'standard'
+    ? 'text-lg'
+    : scale === 'large'
+      ? 'text-xl'
+      : 'text-2xl';
                 return (
                   <button
                     key={scale}
@@ -372,11 +381,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onClick={() => onUpdateAccessibility({ textScale: scale })}
                     aria-pressed={active}
                     aria-label={`${scale} text size`}
-                    className={`min-h-[40px] min-w-[44px] px-3 rounded-lg font-extrabold text-sm cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-slate-950 text-white dark:bg-amber-400 dark:text-slate-950'
-                        : 'text-slate-700 dark:text-slate-200 hover:text-slate-950'
-                    }`}
+                    className={`min-h-[56px] min-w-[60px] px-4 rounded-xl font-extrabold ${sizeClass} cursor-pointer transition-all duration-200 ${
+  active
+    ? 'bg-slate-950 text-white dark:bg-amber-400 dark:text-slate-950 shadow-md ring-2 ring-slate-400 dark:ring-amber-300'
+    : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+}`}
                   >
                     {label}
                   </button>
@@ -433,18 +442,28 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-sm font-bold text-sky-800 dark:text-amber-300">
-                My Health Profile <span aria-hidden="true">·</span>{' '}
-                {userProfile.bloodGroup || 'Blood Group Not Set'}
+                My Health Profile <span aria-hidden="true"></span>{''}
               </p>
               <h2 className="text-2xl font-extrabold">{userProfile.fullName}</h2>
-              <p className="text-base text-slate-700 dark:text-slate-300">
-                Allergies:{' '}
-                <strong className="text-red-700 dark:text-red-400">
-                  {userProfile.allergies || 'None listed'}
-                </strong>{' '}
-                <span aria-hidden="true">·</span> Conditions:{' '}
-                <strong>{userProfile.medicalConditions || 'None listed'}</strong>
-              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900">
+    <p className="text-sm font-bold text-red-800 dark:text-red-300 mb-1">
+      Known Allergies
+    </p>
+    <p className="text-base font-semibold text-slate-800 dark:text-slate-200">
+      {userProfile.allergies || 'None listed'}
+    </p>
+  </div>
+
+  <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900">
+    <p className="text-sm font-bold text-sky-800 dark:text-sky-300 mb-1">
+      Health Conditions
+    </p>
+    <p className="text-base font-semibold text-slate-800 dark:text-slate-200">
+      {userProfile.medicalConditions || 'None listed'}
+    </p>
+  </div>
+</div>
             </div>
             <button
               type="button"
@@ -459,7 +478,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
       {/* Section 2: Caregiver Connections */}
       <section aria-label="Caregiver Connections">
-        <div className="p-6 md:p-8 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 space-y-5">
+        <div className="p-6 md:p-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm space-y-5">
           <div>
             <h2 className="text-2xl font-extrabold">
               Caregiver Connections
@@ -535,7 +554,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     </div>
   )}
 </div>
-
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Pending Requests */}
           <div className="space-y-3">
             <h3 className="text-lg font-extrabold">
@@ -590,7 +609,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             )}
           </div>
 
-          <div className="border-t border-slate-200 dark:border-slate-700 pt-5 space-y-3">
+                    <div className="space-y-3">
             <h3 className="text-lg font-extrabold">
               Approved Caregivers ({approvedCaregivers.length})
             </h3>
@@ -636,6 +655,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               ))
             )}
           </div>
+          </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-400">
             You remain in control. You can reject requests or revoke an approved caregiver's access at any time.
@@ -648,7 +668,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <div className="p-6 md:p-8 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-600 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-bold text-sky-800 dark:text-amber-300 flex items-center gap-2">
+              <p className="text-sm font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-2">
                 {remindersEnabled ? (
                   <Bell className="w-4 h-4" aria-hidden="true" />
                 ) : (
@@ -662,7 +682,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </span>
                 </span>
               </p>
-              <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white mt-1">
+              <h2 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-2">
                 {medications.length === 0
                   ? 'My Medications'
                   : dueDoses.length > 0
@@ -701,12 +721,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               {dueDoses.map((dose, idx) => (
                 <li
                   key={`${dose.med.id}-${dose.scheduledTime}`}
-                  className="p-4 md:p-5 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="p-5 md:p-6 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="flex items-start gap-3.5">
                     <span
                       aria-hidden="true"
-                      className="w-8 h-8 rounded-lg bg-sky-700 dark:bg-amber-400 text-white dark:text-slate-950 font-mono-nums font-extrabold text-base flex items-center justify-center shrink-0 mt-0.5"
+                      className="w-9 h-9 rounded-xl bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200 font-mono-nums font-bold text-base flex items-center justify-center shrink-0 mt-0.5"
                     >
                       {idx + 1}
                     </span>

@@ -1206,7 +1206,7 @@ onGenerateConnectionCode={handleGenerateConnectionCode}
           />
         )}
 
-        <div className="sticky bottom-4 z-40 flex justify-center mt-6 mb-4">
+       <div className="fixed bottom-6 right-6 z-50 flex flex-col items-center gap-3">
           <ExerciseButton
             onClick={() => setIsExerciseOpen(true)}
             completedCount={completedExercises.length}
